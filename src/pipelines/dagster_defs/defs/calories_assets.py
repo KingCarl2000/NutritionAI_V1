@@ -53,10 +53,11 @@ def calories_external_source(context: dg.AssetExecutionContext) -> dg.Materializ
     if not config_path.is_file():
         raise FileNotFoundError(config_path)
     context.log.info("PostgreSQL calories source is configured.")
+    partition_label = context.partition_key if context.has_partition_key else "unpartitioned"
     return dg.MaterializeResult(
         metadata={
             "source_config": dg.MetadataValue.path(str(config_path)),
-            "partition": dg.MetadataValue.text(context.partition_key),
+            "partition": dg.MetadataValue.text(partition_label),
         }
     )
 

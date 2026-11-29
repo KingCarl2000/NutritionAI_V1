@@ -35,7 +35,11 @@ if ml_reqs or llm_reqs:
     extras["all"] = list(dict.fromkeys(ml_reqs + llm_reqs))
 
 setup(
-    packages=find_packages(exclude=["tests*", "notebooks*", "docs*", "infra*", "Artifacts*", "mlruns*"]),
+    package_dir={"": "src"},
+    packages=find_packages(
+        where="src",
+        exclude=["tests*", "notebooks*", "docs*", "infra*", "Artifacts*", "mlruns*"],
+    ),
     install_requires=base_reqs,
-    extras_require=extras if extras else None,
+    extras_require=extras,
 )

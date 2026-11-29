@@ -1,4 +1,5 @@
 README.md
+pyproject.toml
 setup.py
 Alembic/env.py
 NutritionAI_V1.egg-info/PKG-INFO
@@ -49,6 +50,12 @@ src/nutrition_core/pandera/engines/__init__.py
 src/nutrition_core/pandera/engines/nutrition_dtypes.py
 src/pipelines/__init__.py
 src/pipelines/orchestrators.py
+src/pipelines/dagster_defs/__init__.py
+src/pipelines/dagster_defs/definitions.py
+src/pipelines/dagster_defs/components/__init__.py
+src/pipelines/dagster_defs/components/calories_pipeline_component.py
+src/pipelines/dagster_defs/defs/__init__.py
+src/pipelines/dagster_defs/defs/calories_assets.py
 src/pipelines/llm_pipelines/__init__.py
 src/pipelines/llm_pipelines/schemas.py
 src/pipelines/llm_pipelines/agents/__init__.py
@@ -61,10 +68,11 @@ src/pipelines/ml_pipelines/calories_pred/data_ingest.py
 src/pipelines/ml_pipelines/calories_pred/data_trans.py
 src/pipelines/ml_pipelines/calories_pred/data_val.py
 src/pipelines/ml_pipelines/calories_pred/eval_drift.py
+src/pipelines/ml_pipelines/calories_pred/model_package.py
+src/pipelines/ml_pipelines/calories_pred/model_register.py
 src/pipelines/ml_pipelines/calories_pred/model_train.py
 src/pipelines/ml_pipelines/calories_pred/preprocessing.py
 src/pipelines/ml_pipelines/calories_pred/search_space.py
-src/pipelines/ml_pipelines/calories_pred/trigger_retrain.py
 src/pipelines/ml_pipelines/clustering_customer/__init__.py
 src/pipelines/ml_pipelines/clustering_customer/data_evaluate.py
 src/pipelines/ml_pipelines/clustering_customer/data_ingestion.py
