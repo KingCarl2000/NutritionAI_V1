@@ -1,4 +1,25 @@
 services:
+  dagster:
+    image: python:3.12-slim
+    container_name: nutrition_dagster
+    restart: unless-stopped
+    working_dir: /workspace
+    environment:
+      DAGSTER_HOME: /dagster
+      PYTHONPATH: /workspace
+    volumes:
+      - ..:/workspace
+      - dagster_home:/dagster
+    command: >
+      sh -lc "pip install -e /workspace dagster dagster-webserver && dagster dev -h 0.0.0.0 -p 3000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - nutrition_net
+
   # 1. Cơ sở dữ liệu PostgreSQL (Dùng chung cho cả Metadata của AI và các dịch vụ khác)
   postgres:
     image: pgvector/pgvector:pg18-trixie
@@ -29,6 +50,7 @@ services:
 
 volumes:
   pg_data:
+  dagster_home:
 
 networks:
   nutrition_net:

@@ -1,0 +1,4 @@
+type: src.pipelines.dagster_defs.components.calories_pipeline_component.CaloriesPipelineComponent
+attributes:
+  pipeline_name: calories_pred
+  enable_debug: false

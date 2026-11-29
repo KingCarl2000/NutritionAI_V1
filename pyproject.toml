@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69.0.0,<71.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "NutritionAI_V1"
+version = "0.0.1"
+description = "NutritionAI ML & LLM Pipelines"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Carl", email = "ngvcuong282@gmail.com" }
+]
+# Báo cho setuptools biết danh sách thư viện sẽ được nạp động từ setup.py
+dynamic = ["dependencies", "optional-dependencies"]
+
+[tool.dg]
+directory_type = "project"
+
+[tool.dg.project]
+root_module = "src.pipelines.dagster_defs"
+defs_module = "src.pipelines.dagster_defs.defs"
+code_location_target_module = "src.pipelines.dagster_defs.definitions"
+code_location_name = "src.pipelines.dagster_defs.definitions"
+
+[tool.black]
+line-length = 100
+target-version = ["py310", "py311", "py312"]
+exclude = '''
+/(
+    \.git
+  | \.dvc
+  | venv
+  | Artifacts
+  | mlruns
+)/
+'''
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

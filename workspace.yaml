@@ -1,0 +1,4 @@
+load_from:
+  - python_module:
+      module_name: src.pipelines.dagster_defs.definitions
+      working_directory: .
