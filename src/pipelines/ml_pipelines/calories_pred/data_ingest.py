@@ -10,12 +10,13 @@ from src.data_io.dvc_handler import DVCHandler
 
 from datetime import datetime
 import json
+from typing import Optional
 
 import os
 os.environ["MLFLOW_DISABLE_SYSTEM_METRICS_LOGGING"] = "true"
 
 class CaloriesDataIngestion(BasePostgresExtractor):
-    def __init__(self, config: dict, tracker: MLOpsTracker = None):
+    def __init__(self, config: dict, tracker: Optional[MLOpsTracker] = None):
         super().__init__()
         self.config = config
         self.dvc = DVCHandler()
@@ -136,7 +137,7 @@ class CaloriesDataIngestion(BasePostgresExtractor):
         """Implement the abstract method required by BasePostgresExtractor."""
         return self.extract_data_from_postgresql()
 
-    def run(self, report_output_dir: str = None): # Bổ sung tham số nhận vào tại đây
+    def run(self, report_output_dir: Optional[str] = None): # Bổ sung tham số nhận vào tại đây
         logger.info("Khởi động Calories Data Ingestion Pipeline")
         
         params = {
@@ -152,11 +153,11 @@ class CaloriesDataIngestion(BasePostgresExtractor):
             self.export_to_feature_store(full_df, train_df, val_df, test_df)
             
             metrics = {
-                "total_rows": len(full_df),
-                "total_features": len(full_df.columns),
-                "train_rows": len(train_df),
-                "validation_rows": len(val_df),
-                "test_rows": len(test_df)
+                "total_rows": float(len(full_df)),
+                "total_features": float(len(full_df.columns)),
+                "train_rows": float(len(train_df)),
+                "validation_rows": float(len(val_df)),
+                "test_rows": float(len(test_df))
             }
             
             # Ghi nhận lên MLflow
