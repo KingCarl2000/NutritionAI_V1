@@ -1,23 +1,20 @@
-from setuptools import find_packages, setup
-from typing import List
 import os
+from typing import List
+from setuptools import find_packages, setup
 
 
 def get_requirements(file_path: str) -> List[str]:
     """Đọc danh sách thư viện hợp lệ từ file requirements."""
     requirement_lst: List[str] = []
-
     if not os.path.exists(file_path):
         print(f"Requirement file not found at: {file_path}")
         return requirement_lst
-
     with open(file_path, "r", encoding="utf-8") as file:
         for line in file:
             requirement = line.strip()
             # Bỏ qua dòng trống, comment và các cờ pip (-e ., -r, v.v.)
             if requirement and not requirement.startswith("#") and not requirement.startswith("-"):
                 requirement_lst.append(requirement)
-
     return requirement_lst
 
 
@@ -35,10 +32,17 @@ if ml_reqs or llm_reqs:
     extras["all"] = list(dict.fromkeys(ml_reqs + llm_reqs))
 
 setup(
-    package_dir={"": "src"},
     packages=find_packages(
-        where="src",
-        exclude=["tests*", "notebooks*", "docs*", "infra*", "Artifacts*", "mlruns*"],
+        where=".",
+        include=["src", "src.*"],
+        exclude=[
+            "tests*",
+            "notebooks*",
+            "docs*",
+            "infra*",
+            "Artifacts*",
+            "mlruns*",
+        ],
     ),
     install_requires=base_reqs,
     extras_require=extras,
