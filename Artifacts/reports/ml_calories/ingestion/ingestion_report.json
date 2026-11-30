@@ -1,6 +1,6 @@
 {
     "pipeline_name": "calories_ingestion",
-    "timestamp": "2026-11-24T14:25:29.621677",
+    "timestamp": "2026-11-29T18:12:58.335073",
     "parameters": {
         "train_ratio": 0.7,
         "test_ratio": 0.15,
@@ -8,11 +8,11 @@
         "dvc_tracked": true
     },
     "metrics": {
-        "total_rows": 15000,
-        "total_features": 8,
-        "train_rows": 10500,
-        "validation_rows": 2250,
-        "test_rows": 2250
+        "total_rows": 15000.0,
+        "total_features": 8.0,
+        "train_rows": 10500.0,
+        "validation_rows": 2250.0,
+        "test_rows": 2250.0
     },
     "status": "SUCCESS"
 }

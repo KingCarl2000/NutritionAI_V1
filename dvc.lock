@@ -21,8 +21,8 @@ stages:
       size: 10600
     - path: src/pipelines/ml_pipelines/calories_pred/data_ingest.py
       hash: md5
-      md5: f9652bcceea79d260995ba40389e8153
-      size: 8121
+      md5: f1f98fc94ea0c4f4a8be5fd09240ab68
+      size: 8205
     params:
       config/datasets/calories.yaml:
         calories:
@@ -102,8 +102,8 @@ stages:
       nfiles: 4
     - path: Artifacts/reports/ml_calories/ingestion/ingestion_report.json
       hash: md5
-      md5: 48ffa0d9c5219b1e0c0619929ca1c446
-      size: 449
+      md5: ac5ed0d918644e1b086fdb17655b8740
+      size: 459
   calories_validate:
     cmd: python src/pipelines/ml_pipelines/calories_pred/data_val.py
     deps:

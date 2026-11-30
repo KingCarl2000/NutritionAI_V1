@@ -1,6 +1,6 @@
 import json
+import joblib
 import os
-import pickle
 import smtplib
 import subprocess
 import sys
@@ -41,6 +41,29 @@ def _json(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(f"Required report was not found: {path}")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _get_drift_status(
+    report: dict[str, Any],
+) -> tuple[bool, float | None, float]:
+    from src.pipelines.ml_pipelines.calories_pred.data_val import (
+        get_dataset_drift_status,
+    )
+
+    profile_path = (
+        PROJECT_ROOT
+        / "config"
+        / "pipelines"
+        / "ml_calories"
+        / "evidently_profile.yaml"
+    )
+    drift_config = yaml.safe_load(profile_path.read_text(encoding="utf-8")) or {}
+    options = drift_config.get("data_drift", drift_config.get("drift_options", {}))
+    threshold = float(
+        options.get("dataset_drift_share", options.get("drift_share", 0.5))
+    )
+    dataset_drift, drift_share = get_dataset_drift_status(report, threshold)
+    return dataset_drift, drift_share, threshold
 
 
 @dg.asset(
@@ -104,7 +127,7 @@ def calories_ingest(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     group_name="tabular_ml",
     description="Run Evidently drift evaluation for the ingested training split.",
 )
-def eval_drift(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+def eval_drift() -> dg.MaterializeResult:
     _run_python("src/pipelines/ml_pipelines/calories_pred/data_val.py")
     report_path = REPORTS_DIR / "evidently" / "drift_report.json"
     report = _json(report_path)
@@ -133,7 +156,7 @@ def eval_drift(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
     group_name="tabular_ml",
     description="Pandera validation and Evidently drift gate.",
 )
-def calories_validate(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+def calories_validate() -> dg.MaterializeResult:
     validation_report = _json(REPORTS_DIR / "validation" / "validation_report.json")
     drift_report = _json(REPORTS_DIR / "evidently" / "drift_report.json")
 
@@ -141,22 +164,17 @@ def calories_validate(context: dg.AssetExecutionContext) -> dg.MaterializeResult
         split: int(validation_report.get(split, {}).get("error_count", 0))
         for split in ("train", "val", "test")
     }
-    drift_share = 0.0
-    for metric in drift_report.get("metrics", []):
-        if metric.get("metric") == "DriftedColumnsCount":
-            result = metric.get("result") or metric.get("value") or {}
-            drift_share = float(result.get("share", result.get("drift_share", 0.0)))
-            break
-    return dg.MaterializeResult(
-        metadata={
-            "validation_status": dg.MetadataValue.text(str(validation_report.get("status"))),
-            "train_error_count": dg.MetadataValue.int(error_counts["train"]),
-            "val_error_count": dg.MetadataValue.int(error_counts["val"]),
-            "test_error_count": dg.MetadataValue.int(error_counts["test"]),
-            "dataset_drift_share": dg.MetadataValue.float(drift_share),
-            "validated_path": dg.MetadataValue.path(str(VALIDATED_DIR)),
-        }
-    )
+    _, drift_share, _ = _get_drift_status(drift_report)
+    metadata: dict[str, dg.MetadataValue] = {
+        "validation_status": dg.MetadataValue.text(str(validation_report.get("status"))),
+        "train_error_count": dg.MetadataValue.int(error_counts["train"]),
+        "val_error_count": dg.MetadataValue.int(error_counts["val"]),
+        "test_error_count": dg.MetadataValue.int(error_counts["test"]),
+        "validated_path": dg.MetadataValue.path(str(VALIDATED_DIR)),
+    }
+    if drift_share is not None:
+        metadata["dataset_drift_share"] = dg.MetadataValue.float(drift_share)
+    return dg.MaterializeResult(metadata=metadata)
 
 
 @dg.asset_check(
@@ -184,22 +202,11 @@ def validate_calories_data() -> dg.AssetCheckResult:
     if total_records:
         total_error_rate = errors / total_records
 
-    drift_share = None
-    drift_threshold = 0.5
-    evidently_path = PROJECT_ROOT / "config" / "pipelines" / "ml_calories" / "evidently_profile.yaml"
-    if evidently_path.is_file():
-        drift_config = yaml.safe_load(evidently_path.read_text(encoding="utf-8")) or {}
-        options = drift_config.get("data_drift", drift_config.get("drift_options", {}))
-        drift_threshold = float(
-            options.get("dataset_drift_share", options.get("drift_share", 0.5))
-        )
-    for metric in drift_report.get("metrics", []):
-        if metric.get("metric") == "DriftedColumnsCount":
-            result = metric.get("result") or metric.get("value") or {}
-            drift_share = float(result.get("share", result.get("drift_share", 0.0)))
-            break
-    passed = total_error_rate < 0.05 and (
-        drift_share is not None and drift_share < drift_threshold
+    dataset_drift, drift_share, drift_threshold = _get_drift_status(drift_report)
+    passed = (
+        total_error_rate < 0.05
+        and not dataset_drift
+        and drift_share is not None
     )
     return dg.AssetCheckResult(
         passed=passed,
@@ -220,7 +227,7 @@ def validate_calories_data() -> dg.AssetCheckResult:
     group_name="tabular_ml",
     description="Transform validated calories splits and save the fitted preprocessor.",
 )
-def calories_transform(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+def calories_transform() -> dg.MaterializeResult:
     _run_python("src/pipelines/ml_pipelines/calories_pred/data_trans.py")
     report = _json(REPORTS_DIR / "transformation" / "transformation_report.json")
     return dg.MaterializeResult(
@@ -243,11 +250,8 @@ def validate_transformed_calories() -> dg.AssetCheckResult:
     preprocessor_path = TRANSFORMED_DIR / "preprocessing.pkl"
     if not preprocessor_path.is_file():
         return dg.AssetCheckResult(passed=False, description="preprocessing.pkl is missing.")
-    with preprocessor_path.open("rb") as file:
-        preprocessor = pickle.load(file)
-    feature_count = int(
-        getattr(preprocessor, "n_features_in_", len(preprocessor.feature_names_in_))
-    )
+    preprocessor = joblib.load(preprocessor_path)
+    feature_count = len(preprocessor.get_feature_names_out())
     for split in ("train", "val", "test"):
         array_path = TRANSFORMED_DIR / f"{split}.npy"
         if not array_path.is_file():
@@ -280,14 +284,17 @@ def validate_transformed_calories() -> dg.AssetCheckResult:
     group_name="tabular_ml",
     description="Run Optuna/HPO training and preserve the existing MLflow tracking.",
 )
-def calories_train(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+def calories_train() -> dg.MaterializeResult:
     _run_python("src/pipelines/ml_pipelines/calories_pred/model_train.py")
     report = _json(REPORTS_DIR / "training" / "training_report.json")
     r2 = None
     metric_results = report.get("metric_results", {})
     r2_result = metric_results.get("r2_score", {})
     if isinstance(r2_result, dict):
-        r2 = r2_result.get("validation_r2_score") or r2_result.get("r2_score")
+        r2 = r2_result.get(
+            "best_score",
+            r2_result.get("validation_r2_score", r2_result.get("r2_score")),
+        )
     metadata: dict[str, dg.MetadataValue] = {
         "training_report": dg.MetadataValue.path(
             str(REPORTS_DIR / "training" / "training_report.json")
@@ -316,7 +323,13 @@ def validate_trained_calories_model() -> dg.AssetCheckResult:
 
     try:
         result = report["metric_results"]["r2_score"]
-        r2 = float(result.get("validation_r2_score", result.get("r2_score")))
+        score = result.get(
+            "best_score",
+            result.get("validation_r2_score", result.get("r2_score")),
+        )
+        if score is None:
+            raise ValueError("R2 score is missing from the training result.")
+        r2 = float(score)
     except (KeyError, TypeError, ValueError) as exc:
         return dg.AssetCheckResult(passed=False, description=f"Invalid R2 training result: {exc}")
     passed = r2 >= 0.50
@@ -337,7 +350,7 @@ def validate_trained_calories_model() -> dg.AssetCheckResult:
     group_name="tabular_ml",
     description="Register the trained pipelines and build the BentoML service.",
 )
-def calories_package(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
+def calories_package() -> dg.MaterializeResult:
     _run_python("src/pipelines/ml_pipelines/calories_pred/model_package.py")
     bento_dir = PROJECT_ROOT / "Artifacts" / "data" / "ml_calories" / "bentoml"
     return dg.MaterializeResult(

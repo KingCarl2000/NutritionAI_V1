@@ -1,0 +1,25 @@
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 2
+    tag_concurrency_limits:
+      - key: dagster/priority
+        value:
+          applyLimitPerUniqueValue: true
+        limit: 1
+
+python_logs:
+  managed_python_loggers:
+    - dvc
+    - alembic
+    - pandera
+    - evidently
+    - mlflow
+    - optuna
+    - bentoml
+    - src.nutrition_core
+  python_log_level: INFO
+
+freshness:
+  enabled: true

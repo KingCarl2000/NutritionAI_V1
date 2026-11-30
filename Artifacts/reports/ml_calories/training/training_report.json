@@ -1,71 +1,71 @@
 {
   "pipeline_name": "calories_model_training",
   "status": "SUCCESS",
-  "run_id": "0727d24905cf4f41865f240653b7db0c",
+  "run_id": "48f82b42f001431fbd94cb2469fa121d",
   "metric_results": {
     "mean_squared_error": {
       "direction": "minimize",
-      "best_score": 1.8882918713257932,
+      "best_score": 1.8667159623958247,
       "best_params": {
         "model_name": "gradient_boosting",
         "gradient_boosting.n_estimators": 300,
-        "gradient_boosting.learning_rate": 0.056475874355896044,
+        "gradient_boosting.learning_rate": 0.0798306850531713,
         "gradient_boosting.max_depth": 6,
-        "gradient_boosting.subsample": 0.7624326749648854,
+        "gradient_boosting.subsample": 0.870247691637259,
         "model_type": "gradient_boosting"
       },
       "model_type": "gradient_boosting",
       "model_path": "D:\\NutritionAI_V1\\Artifacts\\data\\ml_calories\\models\\best_model_mean_squared_error.pkl",
       "inference_pipeline_path": "Artifacts\\data\\ml_calories\\models\\best_model_mean_squared_error_pipeline.pkl",
-      "mlflow_model_uri": "models:/m-3096288246194d789d10e8224a243089",
+      "mlflow_model_uri": "models:/m-7dd683d44cec4f1fabc2cbe347da0d31",
       "trials": {
-        "total": 80,
-        "completed": 50,
-        "pruned": 30,
+        "total": 120,
+        "completed": 72,
+        "pruned": 48,
         "failed": 0
       }
     },
     "r2_score": {
       "direction": "maximize",
-      "best_score": 0.9995674589814993,
+      "best_score": 0.9995952435569944,
       "best_params": {
         "model_name": "gradient_boosting",
         "gradient_boosting.n_estimators": 300,
-        "gradient_boosting.learning_rate": 0.0530107587053026,
+        "gradient_boosting.learning_rate": 0.05878232326752429,
         "gradient_boosting.max_depth": 6,
-        "gradient_boosting.subsample": 0.6188721293894442,
+        "gradient_boosting.subsample": 0.6246475559602989,
         "model_type": "gradient_boosting"
       },
       "model_type": "gradient_boosting",
       "model_path": "D:\\NutritionAI_V1\\Artifacts\\data\\ml_calories\\models\\best_model_r2_score.pkl",
       "inference_pipeline_path": "Artifacts\\data\\ml_calories\\models\\best_model_r2_score_pipeline.pkl",
-      "mlflow_model_uri": "models:/m-5e9fbb2a9aed41b2b81d161332c2ea08",
+      "mlflow_model_uri": "models:/m-332bc25de4bb4f4eb0c54b01d6f4d860",
       "trials": {
-        "total": 80,
-        "completed": 47,
-        "pruned": 33,
+        "total": 120,
+        "completed": 74,
+        "pruned": 46,
         "failed": 0
       }
     },
     "root_mean_squared_error": {
       "direction": "minimize",
-      "best_score": 1.2996622061969316,
+      "best_score": 1.2572270774400935,
       "best_params": {
         "model_name": "gradient_boosting",
         "gradient_boosting.n_estimators": 300,
-        "gradient_boosting.learning_rate": 0.0530107587053026,
+        "gradient_boosting.learning_rate": 0.05878232326752429,
         "gradient_boosting.max_depth": 6,
-        "gradient_boosting.subsample": 0.6188721293894442,
+        "gradient_boosting.subsample": 0.6246475559602989,
         "model_type": "gradient_boosting"
       },
       "model_type": "gradient_boosting",
       "model_path": "D:\\NutritionAI_V1\\Artifacts\\data\\ml_calories\\models\\best_model_root_mean_squared_error.pkl",
       "inference_pipeline_path": "Artifacts\\data\\ml_calories\\models\\best_model_root_mean_squared_error_pipeline.pkl",
-      "mlflow_model_uri": "models:/m-3152f8306deb4d90aecff37314df23e0",
+      "mlflow_model_uri": "models:/m-fa89158f2fdd439698a1ec6527270313",
       "trials": {
-        "total": 80,
-        "completed": 53,
-        "pruned": 27,
+        "total": 120,
+        "completed": 82,
+        "pruned": 38,
         "failed": 0
       }
     }
