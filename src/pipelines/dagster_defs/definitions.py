@@ -1,7 +1,7 @@
-import dagster as dg
 from pathlib import Path
 
+import dagster as dg
 
 defs = dg.load_from_defs_folder(
-    path_within_project=Path("src/pipelines/dagster_defs"),
+    path_within_project=Path(__file__).resolve().parent,
 )

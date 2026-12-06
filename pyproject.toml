@@ -18,10 +18,10 @@ dynamic = ["dependencies", "optional-dependencies"]
 directory_type = "project"
 
 [tool.dg.project]
-root_module = "src.pipelines.dagster_defs"
-defs_module = "src.pipelines.dagster_defs.defs"
-code_location_target_module = "src.pipelines.dagster_defs.definitions"
-code_location_name = "src.pipelines.dagster_defs.definitions"
+root_module = "pipelines"
+defs_module = "pipelines.dagster_defs.defs"
+code_location_target_module = "pipelines.dagster_defs.definitions"
+code_location_name = "pipelines.dagster_defs.definitions"
 
 [tool.black]
 line-length = 100

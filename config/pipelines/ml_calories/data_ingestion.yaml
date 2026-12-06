@@ -8,10 +8,6 @@ schema:
   # Vẫn giữ đường dẫn JSON schema để đồng bộ với Database Models như bạn đang code
   data_config_file: "config/datasets/calories.yaml"
   target_column: "Calories"     # BỔ SUNG: Khai báo rõ cột nhãn/mục tiêu
-  # Khuyến nghị: Chuyển cấu hình loại bỏ cột ra YAML để dễ cấu hình ETL hơn
-  columns_to_drop:
-    - "User_ID"
-    # - "col_name_khac"
 
 data_split:
   train_ratio: 0.70              # 70% dữ liệu dùng để train

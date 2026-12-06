@@ -94,7 +94,7 @@ Sau khi build, đặt `BENTOML_HOME` trỏ đến `Artifacts/data/ml_calories/be
       """Đăng ký models từ report được truyền qua CLI."""
       ...
   ```
-- **Lưu ý:** Mỗi metric phải có `inference_pipeline_path` hợp lệ trong training report; đường dẫn tương đối được phân giải từ project root.
+- **Lưu ý:** Mỗi metric phải có cả `model_path` và `inference_pipeline_path` hợp lệ trong training report; đường dẫn tương đối được phân giải từ project root. Cả hai artifact được nạp/kiểm tra feature contract, còn inference pipeline được smoke-test trước khi đăng ký. Metadata BentoML lưu `training_run_id`, metric và hai đường dẫn artifact.
 
 ### `model_package.py` (`src/pipelines/ml_pipelines/calories_pred/model_package.py`)
 - **Vai trò:** Cấu hình BentoML Model Store, gọi đăng ký model và build Bento bundle.
@@ -116,7 +116,7 @@ Sau khi build, đặt `BENTOML_HOME` trỏ đến `Artifacts/data/ml_calories/be
       """Đọc CLI arguments và chạy packaging."""
       ...
   ```
-- **Lưu ý:** Cần BentoML CLI trong môi trường đang chạy. `BENTOML_HOME` được đặt cho cả bước đăng ký model và tiến trình `bentoml build`; lỗi build sẽ dừng stage.
+- **Lưu ý:** Cần BentoML CLI trong môi trường đang chạy. `BENTOML_HOME` được đặt cho cả bước đăng ký model và tiến trình `bentoml build`; lỗi build sẽ dừng stage. Dagster package check tải lại mỗi registration hiện tại, chạy schema/smoke test, xác nhận metadata khớp `run_id` và artifact paths trong report, rồi kiểm tra Bento bundle.
 
 ### `service.py` (`service.py`)
 - **Vai trò:** Khai báo HTTP service nhận features thô, kiểm tra request và trả về calories prediction.

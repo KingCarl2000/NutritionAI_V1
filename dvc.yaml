@@ -18,6 +18,7 @@ stages:
   calories_validate:
     cmd: python src/pipelines/ml_pipelines/calories_pred/data_val.py
     deps:
+    - Artifacts/data/ml_calories/raw/current_data.csv
     - Artifacts/data/ml_calories/raw/train.csv
     - Artifacts/data/ml_calories/raw/test.csv
     - Artifacts/data/ml_calories/raw/val.csv

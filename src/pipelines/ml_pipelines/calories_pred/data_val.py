@@ -83,7 +83,9 @@ class DataValidationConfig:
             raise ValueError("Chế độ (mode) chỉ hỗ trợ 'train' hoặc 'inference'.")
 
         if not schema_path:
-            raise ValueError(f"Không tìm thấy cấu hình schema cho mode '{mode}' trong data_val.yaml")
+            raise ValueError(
+                f"Không tìm thấy cấu hình schema cho mode '{mode}' trong data_val.yaml"
+            )
         return load_class_from_registry(schema_path)
 
 
@@ -144,9 +146,7 @@ def run_validation_pipeline(
         error_index = error.get("index")
         try:
             index_is_valid = (
-                error_index is not None
-                and not pd.isna(error_index)
-                and error_index in df.index
+                error_index is not None and not pd.isna(error_index) and error_index in df.index
             )
         except (TypeError, ValueError):
             index_is_valid = False
@@ -179,10 +179,12 @@ def run_validation_pipeline(
         json.dump(report, file, indent=4, ensure_ascii=False)
 
     if tracker:
-        tracker.log_params_and_metrics(metrics={
-            "validation_error_rate": error_rate,
-            "validation_error_count": float(invalid_record_count),
-        })
+        tracker.log_params_and_metrics(
+            metrics={
+                "validation_error_rate": error_rate,
+                "validation_error_count": float(invalid_record_count),
+            }
+        )
         tracker.log_artifact_file(report_path)
 
     if error_rate > error_threshold:
@@ -226,10 +228,7 @@ def validate_dataset_splits(
     report_path: Path,
 ) -> Dict[str, pd.DataFrame]:
     """Strictly validate every split and write one report before drift evaluation."""
-    split_paths = {
-        mode: input_dir / f"{mode}.csv"
-        for mode in ("train", "test", "val")
-    }
+    split_paths = {mode: input_dir / f"{mode}.csv" for mode in ("train", "test", "val")}
     missing_paths = [path for path in split_paths.values() if not path.is_file()]
     if missing_paths:
         raise FileNotFoundError(
@@ -237,10 +236,7 @@ def validate_dataset_splits(
             + ", ".join(str(path) for path in missing_paths)
         )
 
-    input_datasets = {
-        mode: pd.read_csv(path)
-        for mode, path in split_paths.items()
-    }
+    input_datasets = {mode: pd.read_csv(path) for mode, path in split_paths.items()}
     validated_datasets: Dict[str, pd.DataFrame] = {}
     validation_report: Dict[str, Any] = {}
     validation_errors: Dict[str, List[dict]] = {}
@@ -274,9 +270,7 @@ def validate_dataset_splits(
             validation_errors[mode] = errors
         else:
             if validated_df is None:
-                raise DataValidationError(
-                    f"Pandera returned no validated data for split '{mode}'."
-                )
+                raise DataValidationError(f"Pandera returned no validated data for split '{mode}'.")
             validated_datasets[mode] = validated_df
 
     overall_status = "FAILED" if validation_errors else "PASSED"
@@ -293,12 +287,78 @@ def validate_dataset_splits(
         raise DataValidationError(
             f"Pandera validation failed for: {failed_splits}. Drift evaluation stopped.",
             errors=[
-                {"dataset": mode, "errors": errors}
-                for mode, errors in validation_errors.items()
+                {"dataset": mode, "errors": errors} for mode, errors in validation_errors.items()
             ],
         )
 
     return validated_datasets
+
+
+def validate_inference_dataset(
+    input_dir: Path,
+    training_schema_class: Type[Any],
+    inference_schema_class: Type[Any],
+    tracker: MLOpsTracker,
+    report_path: Path,
+) -> Dict[str, Any]:
+    """Validate the raw current-data input with the configured inference schema."""
+    input_path = input_dir / "current_data.csv"
+    if not input_path.is_file():
+        raise FileNotFoundError(f"Inference input dataset was not found: {input_path}")
+
+    training_columns = set(training_schema_class.to_schema().columns)
+    inference_columns = set(inference_schema_class.to_schema().columns)
+    target_columns = sorted(training_columns - inference_columns)
+    if not target_columns:
+        raise ValueError("Training and inference schemas do not identify any target-only columns.")
+
+    dataframe = pd.read_csv(input_path)
+    inference_dataframe = dataframe.drop(columns=target_columns, errors="ignore")
+    if inference_dataframe.empty:
+        errors = [{"reason": "Inference input dataset is empty."}]
+    else:
+        try:
+            _, errors = validate_with_pandas_backend(
+                inference_dataframe,
+                inference_schema_class,
+                lazy=True,
+                tracker=tracker,
+            )
+        except DataValidationError as exc:
+            errors = exc.errors or [{"reason": str(exc)}]
+
+    status = "FAILED" if errors else "PASSED"
+    inference_report = {
+        "status": status,
+        "total_records": len(inference_dataframe),
+        "error_count": len(errors),
+        "errors_detail": errors[:100],
+    }
+
+    with report_path.open("r", encoding="utf-8") as file:
+        validation_report = json.load(file)
+    validation_report["inference"] = inference_report
+    if status != "PASSED":
+        validation_report["status"] = "FAILED"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    with report_path.open("w", encoding="utf-8") as file:
+        json.dump(validation_report, file, indent=4, ensure_ascii=False, default=str)
+
+    error_rate = len(errors) / len(inference_dataframe) if len(inference_dataframe) else 0.0
+    tracker.log_params_and_metrics(
+        params={"pandera_inference_status": status},
+        metrics={
+            "pandera_inference_error_count": float(len(errors)),
+            "pandera_inference_error_rate": error_rate,
+        },
+    )
+    tracker.log_artifact_file(str(report_path))
+    if errors:
+        raise DataValidationError(
+            "Pandera inference validation failed for current_data.csv.",
+            errors=errors,
+        )
+    return inference_report
 
 
 def get_dataset_drift_status(
@@ -329,13 +389,9 @@ def get_dataset_drift_status(
             break
 
         try:
-            drift_share = (
-                float(drift_share_value) if drift_share_value is not None else None
-            )
+            drift_share = float(drift_share_value) if drift_share_value is not None else None
         except (TypeError, ValueError) as exc:
-            raise DataValidationError(
-                "Evidently returned an invalid dataset drift share."
-            ) from exc
+            raise DataValidationError("Evidently returned an invalid dataset drift share.") from exc
 
         if reported_status is not None:
             dataset_drift = bool(reported_status)
@@ -352,6 +408,7 @@ if __name__ == "__main__":
     config_manager = DataValidationConfig()
 
     train_schema = config_manager.get_schema(mode="train")
+    inference_schema = config_manager.get_schema(mode="inference")
     evidently_config = config_manager.evidently_config
     report_dir = config_manager.base_dir / "Artifacts/reports/ml_calories/validation"
     validation_report_path = report_dir / "validation_report.json"
@@ -363,6 +420,13 @@ if __name__ == "__main__":
                 validated_datasets = validate_dataset_splits(
                     input_dir=config_manager.input_dir,
                     schema_class=train_schema,
+                    tracker=tracker,
+                    report_path=validation_report_path,
+                )
+                validate_inference_dataset(
+                    input_dir=config_manager.input_dir,
+                    training_schema_class=train_schema,
+                    inference_schema_class=inference_schema,
                     tracker=tracker,
                     report_path=validation_report_path,
                 )
@@ -410,9 +474,7 @@ if __name__ == "__main__":
                     "validation_dataset_drift_flag": float(dataset_drift),
                 }
                 if drift_share is not None:
-                    drift_metrics_to_log["validation_dataset_drift_share"] = float(
-                        drift_share
-                    )
+                    drift_metrics_to_log["validation_dataset_drift_share"] = float(drift_share)
                 tracker.log_params_and_metrics(
                     params={
                         "drift_status": "FAILED" if dataset_drift else "PASSED",
