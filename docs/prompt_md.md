@@ -1,15 +1,15 @@
-# Prompt chuẩn: Bổ sung đặc tả `.yaml` và `.py` vào `NutritionAI_V1\docs\dagshub.md`
+# Prompt chuẩn: Bổ sung đặc tả `.yaml` và `.py` vào `NutritionAI_V1\docs\dagster.md`
 
 Bạn có thể sao chép toàn bộ nội dung trong khối dưới đây (từ dòng `Hãy đọc các file...` đến hết) để gửi kèm các file `.yaml` và `.py` đính kèm.
 
 ````markdown
-Hãy đọc các file `.yaml` và `.py` mà tôi đính kèm, sau đó viết bổ sung bản tóm tắt kỹ thuật vào tài liệu **`NutritionAI_V1\docs\dagshub.md`** theo đúng quy ước và cấu trúc dưới đây.
+Hãy đọc các file `.yaml` và `.py` mà tôi đính kèm, sau đó viết bổ sung bản tóm tắt kỹ thuật vào tài liệu **`NutritionAI_V1\docs\dagster.md`** theo đúng quy ước và cấu trúc dưới đây.
 
 ### Nguyên tắc bắt buộc:
-1. **Vị trí chèn trong `docs/dagshub.md`:**
+1. **Vị trí chèn trong `docs/dagster.md`:**
    - Các file `.yaml` đặt trong mục **`## YAML`**.
    - Các file `.py` đặt trong mục **`## Python modules`**.
-   - Nếu tên file đã tồn tại trong `dagshub.md`, hãy **cập nhật/bổ sung** vào mục hiện có, tuyệt đối không tạo mục trùng lặp.
+   - Nếu tên file đã tồn tại trong `dagster.md`, hãy **cập nhật/bổ sung** vào mục hiện có, tuyệt đối không tạo mục trùng lặp.
 2. **Bám sát code thực tế:** Chỉ mô tả hành vi, key cấu hình và public API thực sự tồn tại trong file đính kèm (không suy diễn tính năng chưa triển khai). Nếu phát hiện sự sai lệch giữa config YAML và code Python, ghi rõ vào mục **Lưu ý**.
 3. **Ngắn gọn & Bảo mật:** Viết bằng tiếng Việt kỹ thuật súc tích. Không đưa credentials/secrets thật (mật khẩu DB, SMTP, API key) vào ví dụ YAML.
 
