@@ -5,5 +5,14 @@
     "dataWrangler.experiments.datatypes.pyspark": true,
     "dataWrangler.experiments.autoDetectCsvDelimiter": true,
     "dataWrangler.experiments.fastCsvParsing": true,
-    "dataWrangler.debug": true
+    "dataWrangler.debug": true,
+    "python.testing.unittestArgs": [
+        "-v",
+        "-s",
+        "./src",
+        "-p",
+        "*test.py"
+    ],
+    "python.testing.pytestEnabled": false,
+    "python.testing.unittestEnabled": true
 }
