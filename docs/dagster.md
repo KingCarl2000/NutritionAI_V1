@@ -27,22 +27,24 @@ Trong PowerShell tại repository root, cài project cùng các ML extras vào v
 .\venv\python.exe -m pip install -e ".[ml]"
 ```
 
-Tạo `.env` từ `.env.example`, rồi cập nhật credentials và host/port phù hợp với PostgreSQL cục bộ. Không commit `.env`. Launcher nạp `.env` trước khi khởi tạo Dagster, đặt `DAGSTER_HOME` thành đường dẫn tuyệt đối, và dùng `.dagster_home` trong repository nếu biến này không được cấu hình. Nếu thư mục home chưa có `dagster.yaml`, launcher khởi tạo từ `dagster.yaml` ở repository root; cấu hình hiện có không bị ghi đè.
+Tạo `.env` từ `.env.example`, rồi cập nhật credentials và host/port phù hợp với PostgreSQL cục bộ. Không commit `.env`. Đặt `DAGSTER_HOME` trong `.env` thành đường dẫn tuyệt đối (ví dụ `D:/NutritionAI_V1/.dagster_home` trên máy này): Dagster CLI tự nạp `.env` và giá trị tương đối sẽ gây lỗi khi tạo instance. Launcher cũng dùng `.dagster_home` trong repository nếu biến này không được cấu hình; nếu thư mục home chưa có `dagster.yaml`, launcher khởi tạo từ `dagster.yaml` ở repository root. Cấu hình hiện có không bị ghi đè.
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 .\venv\python.exe scripts/run_dagster_local.py
 ```
 
-Mọi lệnh cần dùng cùng một `DAGSTER_HOME` để giữ run history và schedule state. Có thể đặt đường dẫn tuyệt đối của riêng máy trong `.env`; launcher mở rộng `~` và biến môi trường trong đường dẫn, chuyển đường dẫn tương đối thành tuyệt đối dựa trên repository root và gán lại `DAGSTER_HOME` trước khi chạy Dagster. Biến có sẵn trong tiến trình hiện tại được ưu tiên hơn giá trị trong `.env`.
+Mọi lệnh cần dùng cùng một `DAGSTER_HOME` để giữ run history và schedule state. Launcher mở rộng `~` và biến môi trường trong đường dẫn, chuyển đường dẫn tương đối thành tuyệt đối dựa trên repository root và gán lại `DAGSTER_HOME` trước khi chạy Dagster. Tuy nhiên, Dagster CLI tự nạp `.env` khi tạo instance và có thể ghi đè giá trị trong tiến trình, vì vậy giá trị `DAGSTER_HOME` trong `.env` cần là đường dẫn tuyệt đối.
 
-Để kiểm tra code location, chạy từ repository root:
+Để kiểm tra code location bằng các lệnh `dg`, trước tiên xác nhận `DAGSTER_HOME` trong `.env` là đường dẫn tuyệt đối. Dagster CLI tự nạp `.env` khi chạy lệnh, do đó đặt biến chỉ trong PowerShell có thể bị giá trị trong `.env` ghi đè:
 
 ```powershell
 dg check defs
 dg list defs
 dg list component-tree
 ```
+
+Nếu dùng Dagster home tùy chỉnh, đặt đường dẫn tuyệt đối đó trong `.env` và tạo thư mục nếu cần.
 
 Trong trường hợp môi trường chỉ cung cấp CLI Dagster cũ, có thể kiểm tra code location bằng:
 

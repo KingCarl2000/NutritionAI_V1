@@ -90,3 +90,5 @@ src/scripts/create_tables.py
 src/scripts/eda_report.py
 src/scripts/generate_data_schema.py
 src/scripts/run_db_bulk_load.py
+tests/test_dagster_partitions.py
+tests/test_run_dagster_local.py
