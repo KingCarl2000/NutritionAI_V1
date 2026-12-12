@@ -100,7 +100,7 @@ stages:
       nfiles: 4
     - path: Artifacts/reports/ml_calories/ingestion/ingestion_report.json
       hash: md5
-      md5: 9b619fa74787f45e00f9ae7ab22b59df
+      md5: 882f51fcd17ba89d4f4430bc4ed2fdad
       size: 459
   calories_validate:
     cmd: python src/pipelines/ml_pipelines/calories_pred/data_val.py
