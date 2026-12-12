@@ -1,2 +1,5 @@
-['db "nutrition_pg_conn"']
-    url = postgresql://postgres:4321qazxcv@localhost:5432/nutrition_ai
+[core]
+    remote = origin
+['remote "origin"']
+    url = s3://dvc
+    endpointurl = https://dagshub.com/KingCarl2000/NutritionAI_V1.s3

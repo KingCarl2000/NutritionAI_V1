@@ -15,6 +15,7 @@ dagshub
 skops
 awscli
 dvc
+dvc-s3
 torch
 
 # Serving (Tách Airflow ra container/venv riêng để tránh vỡ dependency)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -24,7 +25,7 @@ class ModelTrainer:
         direction: str = "maximize",
         eval_metric_fn: Optional[Callable[[Any, Any], float]] = None,
         pruner: Optional[optuna.pruners.BasePruner] = None,
-        tracking_uri: Optional[str] = "sqlite:///mlflow.db",
+        tracking_uri: Optional[str] = None,
         seed: int = 42,
         metric_name: Optional[str] = None,
         storage: Optional[Any] = None,
@@ -45,7 +46,11 @@ class ModelTrainer:
             n_startup_trials=5,
             n_warmup_steps=0,
         )
-        self.tracking_uri = tracking_uri
+        self.tracking_uri = (
+            tracking_uri
+            or os.getenv("MLFLOW_TRACKING_URI")
+            or "https://dagshub.com/KingCarl2000/NutritionAI_V1.mlflow"
+        )
         self.storage = storage
         self.seed = seed
         self.study: Optional[optuna.study.Study] = None

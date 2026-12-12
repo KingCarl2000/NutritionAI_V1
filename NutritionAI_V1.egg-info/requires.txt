@@ -27,6 +27,7 @@ dagshub
 skops
 awscli
 dvc
+dvc-s3
 torch
 bentoml>=1.2.0
 datasets
@@ -48,6 +49,7 @@ dagshub
 skops
 awscli
 dvc
+dvc-s3
 torch
 bentoml>=1.2.0
 datasets

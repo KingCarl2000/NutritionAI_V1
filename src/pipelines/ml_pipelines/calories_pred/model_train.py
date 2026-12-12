@@ -7,8 +7,10 @@ from typing import Any, Dict, Tuple
 import hydra
 import joblib
 import mlflow
+import dagshub
 import numpy as np
 import pandas as pd
+from dotenv import load_dotenv
 from omegaconf import DictConfig
 from sqlalchemy.engine import make_url
 from sklearn.metrics import mean_squared_error, r2_score
@@ -312,6 +314,13 @@ def run_training(cfg: DictConfig) -> Dict[str, Any]:
     config_name="hydra_config",
 )
 def main(cfg: DictConfig) -> None:
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
+    dagshub.init(
+        repo_name="NutritionAI_V1",
+        repo_owner="KingCarl2000",
+        mlflow=True,
+        patch_mlflow=True,
+    )
     run_training(cfg)
 
 

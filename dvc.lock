@@ -17,8 +17,8 @@ stages:
       size: 9361
     - path: src/nutrition_core/logging/mlflow_tracker.py
       hash: md5
-      md5: b6a9adee21ea4b0a26621a2ccfe6f0f5
-      size: 10600
+      md5: 8ea1607cd76e8bc9ae02622672846c1a
+      size: 11559
     - path: src/pipelines/ml_pipelines/calories_pred/data_ingest.py
       hash: md5
       md5: f1f98fc94ea0c4f4a8be5fd09240ab68
@@ -92,8 +92,6 @@ stages:
         schema:
           data_config_file: config/datasets/calories.yaml
           target_column: Calories
-          columns_to_drop:
-          - User_ID
     outs:
     - path: Artifacts/data/ml_calories/raw
       hash: md5
@@ -102,11 +100,15 @@ stages:
       nfiles: 4
     - path: Artifacts/reports/ml_calories/ingestion/ingestion_report.json
       hash: md5
-      md5: ac5ed0d918644e1b086fdb17655b8740
+      md5: 9b619fa74787f45e00f9ae7ab22b59df
       size: 459
   calories_validate:
     cmd: python src/pipelines/ml_pipelines/calories_pred/data_val.py
     deps:
+    - path: Artifacts/data/ml_calories/raw/current_data.csv
+      hash: md5
+      md5: 21a5858e19866ae18f48d29060866750
+      size: 757287
     - path: Artifacts/data/ml_calories/raw/test.csv
       hash: md5
       md5: efd66d0fab5da77aa03093f1a28e8bcb
@@ -137,8 +139,8 @@ stages:
       size: 9361
     - path: src/nutrition_core/logging/mlflow_tracker.py
       hash: md5
-      md5: b6a9adee21ea4b0a26621a2ccfe6f0f5
-      size: 10600
+      md5: 8ea1607cd76e8bc9ae02622672846c1a
+      size: 11559
     - path: src/nutrition_core/pandera/api/base.py
       hash: md5
       md5: a5294f06fe8f05dc02889c5664e18520
@@ -165,8 +167,8 @@ stages:
       size: 32822
     - path: src/pipelines/ml_pipelines/calories_pred/data_val.py
       hash: md5
-      md5: d9c8bc74331fa5242a73e5b5232f0400
-      size: 17994
+      md5: a7aa2d5a349f0da0b69def2420d3da5d
+      size: 20860
     - path: src/pipelines/ml_pipelines/calories_pred/eval_drift.py
       hash: md5
       md5: 61ff2795109e48edcea304deb991ba0b
@@ -194,7 +196,7 @@ stages:
           dvc_handler: src.nutrition_core.logging.logger.dvc_error_handler
           mlops_tracker: src.nutrition_core.logging.mlflow_tracker.MLOpsTracker
         mlflow_config:
-          tracking_uri: sqlite:///mlflow.db
+          tracking_uri: https://dagshub.com/KingCarl2000/NutritionAI_V1.mlflow
           autologging:
             enable_hardware_tracking: true
             enable_llm_tracing: false
@@ -346,8 +348,8 @@ stages:
       size: 9361
     - path: src/nutrition_core/logging/mlflow_tracker.py
       hash: md5
-      md5: b6a9adee21ea4b0a26621a2ccfe6f0f5
-      size: 10600
+      md5: 8ea1607cd76e8bc9ae02622672846c1a
+      size: 11559
     - path: src/pipelines/ml_pipelines/calories_pred/data_trans.py
       hash: md5
       md5: 71bbb472a3b8f36cf6d4563d5533070e
@@ -453,67 +455,67 @@ stages:
       size: 2165
     - path: config/pipelines/ml_calories/train_params.yaml
       hash: md5
-      md5: 8521a56aa064b9fa247eca0e2c670b25
-      size: 953
+      md5: 82fd48e9d4ae544220abb6e4ebdf0250
+      size: 988
     - path: src/nutrition_core/logging/logger.py
       hash: md5
       md5: 7bb1f8a296dc794ddfb4443ea3ff49fb
       size: 9361
     - path: src/pipelines/ml_pipelines/calories_pred/model_train.py
       hash: md5
-      md5: 30ac6c6b37035d56a9890af642f2b298
-      size: 12821
+      md5: a398cdd457aeea4953247f4aef016255
+      size: 13074
     - path: utils/ml_utils/model/model_factory.py
       hash: md5
       md5: 62287880cac95c035f587f94dac507ee
       size: 9391
     - path: utils/ml_utils/model/model_trainer.py
       hash: md5
-      md5: ace4c72d61fc4ea2f4af0947d04eeeb6
-      size: 10803
+      md5: e89afb13835f098ba9cae2a190898b25
+      size: 10945
     outs:
     - path: Artifacts/data/ml_calories/models
       hash: md5
-      md5: 994ba50d84a3f74c9c7d207a48a862b9.dir
-      size: 16977067
+      md5: a505bbf0c94f2cdac979455ebbeb7606.dir
+      size: 17026891
       nfiles: 6
     - path: Artifacts/reports/ml_calories/training/training_report.json
       hash: md5
-      md5: d7bd5ca3627f8ec2136642ce0dfedd73
-      size: 3496
+      md5: 3095c7b1af70ee4a774d3263e1bbe393
+      size: 3498
   calories_package:
     cmd: python src/pipelines/ml_pipelines/calories_pred/model_package.py
     deps:
     - path: 
         Artifacts/data/ml_calories/models/best_model_mean_squared_error_pipeline.pkl
       hash: md5
-      md5: d93fe81870b1427886c378e6ac989748
-      size: 3140960
+      md5: 03ce66da09fff24d6fc5f7a18ab725eb
+      size: 3115184
     - path: Artifacts/data/ml_calories/models/best_model_r2_score_pipeline.pkl
       hash: md5
-      md5: 70fbf48463ce7cae5f03cf57e4389318
-      size: 3101776
+      md5: 7ec1a435b9c0801f9524e43791e60954
+      size: 3127120
     - path: 
         Artifacts/data/ml_calories/models/best_model_root_mean_squared_error_pipeline.pkl
       hash: md5
-      md5: 70fbf48463ce7cae5f03cf57e4389318
-      size: 3101776
+      md5: 7ec1a435b9c0801f9524e43791e60954
+      size: 3127120
     - path: Artifacts/reports/ml_calories/training/training_report.json
       hash: md5
-      md5: d7bd5ca3627f8ec2136642ce0dfedd73
-      size: 3496
+      md5: 3095c7b1af70ee4a774d3263e1bbe393
+      size: 3498
     - path: config/pipelines/ml_calories/bentofile.yaml
       hash: md5
       md5: e67befe354c5cef2f2336f106750a984
       size: 74
     - path: requirements/base.txt
       hash: md5
-      md5: 424f1633e634d4371b4242d0ec70015f
-      size: 892
+      md5: 9fe99dd22da1a50d3e1d6bab9b5d723f
+      size: 656
     - path: requirements/ml.txt
       hash: md5
-      md5: 9e2a6f088781e924be2c6608f87a1069
-      size: 702
+      md5: 7ddcd8f0c1709d25fbf9c14c276d1757
+      size: 679
     - path: service.py
       hash: md5
       md5: 5a39c107f44925ff1f99d88e502c77af
@@ -524,11 +526,11 @@ stages:
       size: 2217
     - path: src/pipelines/ml_pipelines/calories_pred/model_register.py
       hash: md5
-      md5: a351dfd43efb052e722ed978b9b0edbd
-      size: 3311
+      md5: 66e7a3c13c60bd8c62b7479bc54bf206
+      size: 9426
     outs:
     - path: Artifacts/data/ml_calories/bentoml
       hash: md5
-      md5: 534a1e1a8a35fe0c57b5b918f38b611f.dir
-      size: 9372708
-      nfiles: 21
+      md5: 115c25e200d83d634783ac5a74f09ac9.dir
+      size: 19036963
+      nfiles: 42

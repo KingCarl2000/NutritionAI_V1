@@ -6,6 +6,7 @@ import pandas as pd
 import mlflow
 from mlflow import data, xgboost, pytorch, sklearn
 from typing import Dict, Any, Optional, List
+from dotenv import load_dotenv
 
 # Kế thừa logger hiện tại và các đường dẫn file log từ logger.py
 from src.nutrition_core.logging.logger import (
@@ -17,6 +18,9 @@ from src.nutrition_core.logging.logger import (
 # Xác định đường dẫn gốc dự án (Tương tự cách làm trong logger.py)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 REQUIREMENTS_DIR = os.path.join(PROJECT_ROOT, "requirements")
+DEFAULT_DAGSHUB_TRACKING_URI = (
+    "https://dagshub.com/KingCarl2000/NutritionAI_V1.mlflow"
+)
 
 
 class MLOpsTracker:
@@ -24,7 +28,34 @@ class MLOpsTracker:
     Lớp quản lý MLflow Tracking, tích hợp đọc cấu hình môi trường từ thư mục requirements/.
     """
 
-    def __init__(self, experiment_name: str, tracking_uri: str = "sqlite:///mlflow.db"):
+    def __init__(
+        self,
+        experiment_name: str,
+        tracking_uri: Optional[str] = None,
+    ):
+        load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+        tracking_uri = (
+            tracking_uri
+            or os.getenv("MLFLOW_TRACKING_URI")
+            or os.getenv("MLflow_Tracking_URI")
+            or DEFAULT_DAGSHUB_TRACKING_URI
+        )
+
+        tracking_username = (
+            os.getenv("MLFLOW_TRACKING_USERNAME")
+            or os.getenv("DAGSHUB_USERNAME")
+            or os.getenv("DAGSHUB_USER")
+        )
+        tracking_password = (
+            os.getenv("MLFLOW_TRACKING_PASSWORD")
+            or os.getenv("DAGSHUB_USER_TOKEN")
+        )
+        if tracking_username:
+            os.environ["MLFLOW_TRACKING_USERNAME"] = tracking_username
+        if tracking_password:
+            os.environ["MLFLOW_TRACKING_PASSWORD"] = tracking_password
+
         mlflow.set_tracking_uri(tracking_uri)
         mlflow.set_experiment(experiment_name)
 

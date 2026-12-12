@@ -27,7 +27,7 @@ core_api_references:
 # MLFLOW TRACKING CONFIGURATIONS
 # =============================================================================
 mlflow_config:
-  tracking_uri: "sqlite:///mlflow.db"
+  tracking_uri: "https://dagshub.com/KingCarl2000/NutritionAI_V1.mlflow"
   
   # Cấu hình Tracking Tự động
   autologging:
