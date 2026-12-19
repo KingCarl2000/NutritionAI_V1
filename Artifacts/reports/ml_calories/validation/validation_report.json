@@ -17,5 +17,11 @@
         "error_count": 0,
         "errors_detail": []
     },
-    "status": "PASSED"
+    "status": "PASSED",
+    "inference": {
+        "status": "PASSED",
+        "total_records": 15000,
+        "error_count": 0,
+        "errors_detail": []
+    }
 }

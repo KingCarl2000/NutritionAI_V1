@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import tempfile
@@ -14,6 +15,8 @@ from optuna.trial import FixedTrial, Trial
 from sklearn.metrics import mean_squared_error, r2_score
 
 from utils.ml_utils.model.model_factory import BaseModelWrapper, ModelFactory
+
+logger = logging.getLogger(__name__)
 
 
 class ModelTrainer:
@@ -270,11 +273,52 @@ class ModelTrainer:
 
             best_child_run_id = best_trial.user_attrs.get("mlflow_run_id")
             if best_child_run_id is not None:
-                MlflowClient().set_tag(
-                    best_child_run_id,
-                    "is_best_run",
-                    "true",
-                )
+                client = MlflowClient(tracking_uri=self.tracking_uri)
+                candidate_run_id: Optional[str] = None
+                try:
+                    candidate_run = client.get_run(str(best_child_run_id))
+                    if (
+                        candidate_run.data.tags.get("trial_number")
+                        == str(best_trial.number)
+                    ):
+                        candidate_run_id = str(best_child_run_id)
+                except Exception as error:
+                    logger.warning(
+                        "Could not validate best trial MLflow run %s: %s",
+                        best_child_run_id,
+                        error,
+                    )
+
+                if candidate_run_id is None:
+                    experiment = mlflow.get_experiment_by_name(self.experiment_name)
+                    if experiment is not None:
+                        child_runs = client.search_runs(
+                            [experiment.experiment_id],
+                            filter_string=(
+                                f'tags.mlflow.parentRunId = "{parent_run.info.run_id}"'
+                            ),
+                        )
+                        for child_run in child_runs:
+                            if (
+                                child_run.data.tags.get("trial_number")
+                                == str(best_trial.number)
+                            ):
+                                candidate_run_id = child_run.info.run_id
+                                break
+
+                if candidate_run_id is not None:
+                    try:
+                        client.set_tag(
+                            candidate_run_id,
+                            "is_best_run",
+                            "true",
+                        )
+                    except Exception as error:
+                        logger.warning(
+                            "Could not tag best trial MLflow run %s: %s",
+                            candidate_run_id,
+                            error,
+                        )
 
             with tempfile.TemporaryDirectory() as artifact_dir:
                 model_artifact = Path(artifact_dir) / "best_model.pkl"

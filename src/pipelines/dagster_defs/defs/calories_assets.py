@@ -37,14 +37,24 @@ BENTO_HOME = PROJECT_ROOT / "Artifacts" / "data" / "ml_calories" / "bentoml"
 def _run_python(script: str, *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(PROJECT_ROOT)
-    return subprocess.run(
-        [sys.executable, str(PROJECT_ROOT / script), *args],
-        cwd=PROJECT_ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-        check=True,
-    )
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    try:
+        return subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / script), *args],
+            cwd=PROJECT_ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as error:
+        stderr = (error.stderr or "").strip()
+        stdout = (error.stdout or "").strip()
+        details = stderr or stdout or "No subprocess output was captured"
+        raise RuntimeError(
+            f"{script} failed with exit code {error.returncode}:\n{details}"
+        ) from error
 
 
 def _json(path: Path) -> dict[str, Any]:

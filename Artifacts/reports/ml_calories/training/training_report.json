@@ -1,27 +1,27 @@
 {
   "pipeline_name": "calories_model_training",
   "status": "SUCCESS",
-  "run_id": "48f82b42f001431fbd94cb2469fa121d",
+  "run_id": "9964c722671d4911a4fd91f45472de5e",
   "metric_results": {
     "mean_squared_error": {
       "direction": "minimize",
-      "best_score": 1.8667159623958247,
+      "best_score": 1.6146091495529307,
       "best_params": {
         "model_name": "gradient_boosting",
         "gradient_boosting.n_estimators": 300,
-        "gradient_boosting.learning_rate": 0.0798306850531713,
+        "gradient_boosting.learning_rate": 0.052459479935472404,
         "gradient_boosting.max_depth": 6,
-        "gradient_boosting.subsample": 0.870247691637259,
+        "gradient_boosting.subsample": 0.6227357452794997,
         "model_type": "gradient_boosting"
       },
       "model_type": "gradient_boosting",
       "model_path": "D:\\NutritionAI_V1\\Artifacts\\data\\ml_calories\\models\\best_model_mean_squared_error.pkl",
       "inference_pipeline_path": "Artifacts\\data\\ml_calories\\models\\best_model_mean_squared_error_pipeline.pkl",
-      "mlflow_model_uri": "models:/m-7dd683d44cec4f1fabc2cbe347da0d31",
+      "mlflow_model_uri": "models:/m-9c846168bcbe4e50831d33aae19662e0",
       "trials": {
-        "total": 120,
-        "completed": 72,
-        "pruned": 48,
+        "total": 260,
+        "completed": 184,
+        "pruned": 76,
         "failed": 0
       }
     },
@@ -39,11 +39,11 @@
       "model_type": "gradient_boosting",
       "model_path": "D:\\NutritionAI_V1\\Artifacts\\data\\ml_calories\\models\\best_model_r2_score.pkl",
       "inference_pipeline_path": "Artifacts\\data\\ml_calories\\models\\best_model_r2_score_pipeline.pkl",
-      "mlflow_model_uri": "models:/m-332bc25de4bb4f4eb0c54b01d6f4d860",
+      "mlflow_model_uri": "models:/m-9ab9ceb1eca84443901e7d19eadbc8bc",
       "trials": {
-        "total": 120,
-        "completed": 74,
-        "pruned": 46,
+        "total": 231,
+        "completed": 133,
+        "pruned": 97,
         "failed": 0
       }
     },
@@ -61,11 +61,11 @@
       "model_type": "gradient_boosting",
       "model_path": "D:\\NutritionAI_V1\\Artifacts\\data\\ml_calories\\models\\best_model_root_mean_squared_error.pkl",
       "inference_pipeline_path": "Artifacts\\data\\ml_calories\\models\\best_model_root_mean_squared_error_pipeline.pkl",
-      "mlflow_model_uri": "models:/m-fa89158f2fdd439698a1ec6527270313",
+      "mlflow_model_uri": "models:/m-dc7c562d5e064c639009ab679cad518e",
       "trials": {
-        "total": 120,
-        "completed": 82,
-        "pruned": 38,
+        "total": 220,
+        "completed": 142,
+        "pruned": 78,
         "failed": 0
       }
     }

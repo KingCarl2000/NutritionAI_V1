@@ -1,6 +1,6 @@
 {
     "pipeline_name": "calories_ingestion",
-    "timestamp": "2026-12-12T19:14:44.239543",
+    "timestamp": "2026-12-19T15:11:02.451446",
     "parameters": {
         "train_ratio": 0.7,
         "test_ratio": 0.15,

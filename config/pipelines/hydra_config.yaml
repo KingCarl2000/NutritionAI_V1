@@ -15,7 +15,7 @@ training:
   metric_name: ${train_params.metric_name}
   metric_names: ${train_params.metric_names}
   n_trials: 20
-  n_jobs: 1
+  n_jobs: -1
   model_name: ${train_params.model_type}
   seed: ${task.seed}
 

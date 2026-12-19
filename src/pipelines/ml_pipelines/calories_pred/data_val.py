@@ -21,6 +21,7 @@ def load_class_from_registry(api_path: str) -> Any:
         raise ValueError("`api_path` phải là chuỗi ký tự hợp lệ.")
 
     parts = api_path.split(".")
+    import_errors: list[ImportError] = []
     for i in range(len(parts), 0, -1):
         module_path = ".".join(parts[:i])
         try:
@@ -28,10 +29,19 @@ def load_class_from_registry(api_path: str) -> Any:
             for attr in parts[i:]:
                 obj = getattr(obj, attr)
             return obj
-        except ImportError:
+        except AttributeError:
+            continue
+        except ImportError as error:
+            import_errors.append(error)
             continue
 
-    raise ImportError(f"Không thể import hoặc truy cập thành phần từ đường dẫn API: '{api_path}'")
+    details = ""
+    if import_errors:
+        details = f" Chi tiết lỗi import cuối cùng: {import_errors[-1]}"
+    raise ImportError(
+        f"Không thể import hoặc truy cập thành phần từ đường dẫn API: "
+        f"'{api_path}'.{details}"
+    )
 
 
 class DataValidationConfig:

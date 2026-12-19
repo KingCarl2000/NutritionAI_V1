@@ -4,6 +4,7 @@ import argparse
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from src.pipelines.ml_pipelines.calories_pred.model_register import (
@@ -24,6 +25,15 @@ def build_calories_service(
 ) -> None:
     """Register DVC model artifacts and build the service bundle."""
     bentoml_cli = shutil.which("bentoml")
+    if bentoml_cli is None:
+        environment_root = Path(sys.executable).resolve().parent
+        for candidate in (
+            environment_root / "Scripts" / "bentoml.exe",
+            environment_root / "bentoml.exe",
+        ):
+            if candidate.is_file():
+                bentoml_cli = str(candidate)
+                break
     if bentoml_cli is None:
         raise FileNotFoundError(
             "BentoML CLI was not found; install the project ML requirements "
