@@ -227,3 +227,4 @@ data/
 !Artifacts\data\**\*.dvc
 mlruns/
 .env.*
+mlruns/
