@@ -1,68 +1,91 @@
-# Calories Prediction — Training Pipeline
+# Calories Prediction — Model Training
 
-## Tổng quan DVC pipeline
+Tài liệu mô tả stage `calories_train` theo khung YAML/Python trong `docs/prompt_md.md`, dựa trên code và cấu hình hiện tại. Tập trung vào luồng dữ liệu, tuning bằng Optuna, artifacts, logging và contract với bước package.
 
-`src/scripts/setup_dvc_stages.sh` đăng ký các stage của quy trình Calories Prediction:
+## Tổng quan pipeline
 
-| Stage | Entrypoint | Input/output chính | Metrics |
-| --- | --- | --- | --- |
-| `calories_ingest` | `src/pipelines/ml_pipelines/calories_pred/data_ingest.py` | Tạo dữ liệu raw | `Artifacts/reports/ml_calories/ingestion/ingestion_report.json` |
-| `calories_validate` | `src/pipelines/ml_pipelines/calories_pred/data_val.py` | Raw data → validated data | `Artifacts/reports/ml_calories/validation/validation_report.json` |
-| `calories_transform` | `src/pipelines/ml_pipelines/calories_pred/data_trans.py` | Validated splits → `.npy` và preprocessor | `Artifacts/reports/ml_calories/transformation/transformation_report.json` |
-| `calories_train` | `src/pipelines/ml_pipelines/calories_pred/model_train.py` | Train/validation `.npy` → model và inference pipeline | `Artifacts/reports/ml_calories/training/training_report.json` |
-| `calories_package` | `src/pipelines/ml_pipelines/calories_pred/model_package.py` | Inference pipelines → BentoML service bundle | `Artifacts/data/ml_calories/bentoml` |
+```text
+Artifacts/data/ml_calories/transformed/
+  ├── train.npy ─┐
+  ├── val.npy   ─┼─> tách features/target từ cột cuối
+  └── preprocessing.pkl
+       |
+       v
+Kiểm tra shape/finite + số feature so với preprocessor
+       |
+       v
+Optuna HPO theo từng metric (ModelTrainer -> ModelFactory)
+       |
+       +--> best_model_<metric>.pkl
+       +--> best_model_<metric>_pipeline.pkl
+       +--> MLflow model + signature/input example
+       +--> training_report.json
+```
 
-Khởi tạo/cập nhật cấu hình các stage bằng `bash src/scripts/setup_dvc_stages.sh`, sau đó chạy pipeline bằng `dvc repro calories_package`. Script dùng `dvc stage add --force` và tự chuyển về thư mục gốc repo.
+- **Entrypoint:** `python src/pipelines/ml_pipelines/calories_pred/model_train.py`; Hydra gọi `run_training(cfg)`.
+- **Đầu vào DVC:** `train.npy`, `val.npy`, `preprocessing.pkl`, transformation report. `test.npy` không được đọc trong stage này.
+- **Hợp đồng `.npy`:** mảng 2D hữu hạn, tối thiểu hai cột; cột cuối là target `Calories`, các cột trước là features đã biến đổi. Feature count phải khớp với `preprocessing.pkl`.
+- **Tuning:** cấu hình mặc định chọn ba metric — MSE, R², RMSE. Mỗi metric có Optuna study riêng; hướng minimize/maximize lấy từ định nghĩa metric trong `model_train.py`.
+- **Đầu ra:** thư mục `Artifacts/data/ml_calories/models`; DVC metric `Artifacts/reports/ml_calories/training/training_report.json` với `cache: false`.
+- **Downstream:** `calories_package` tiêu thụ các file `best_model_<metric>_pipeline.pkl`; pipeline sklearn bao gồm preprocessor và estimator để inference nhận raw feature columns.
 
-## Stage `calories_train`
+Với hơn một metric, mỗi metric tạo một bộ wrapper model và inference pipeline riêng. Tên model đầu ra dùng hậu tố metric, ví dụ `best_model_mean_squared_error.pkl` và `best_model_mean_squared_error_pipeline.pkl`. Tên `best_model.pkl` chỉ giữ nguyên khi chỉ chạy một metric.
 
-- **Dependencies DVC:** `model_train.py`, `model_factory.py`, `model_trainer.py`, `dvc_handler.py`, `logger.py`, `exception.py`; các input artifacts gồm `train.npy`, `val.npy`, `preprocessing.pkl` và transformation report.
-- **Cấu hình DVC:** `config/pipelines/ml_calories/hydra_config.yaml` và `config/pipelines/ml_calories/train_params.yaml`.
-- **Output:** `Artifacts/data/ml_calories/models`.
-- **Metrics:** `Artifacts/reports/ml_calories/training/training_report.json`.
-- **Luồng chạy:** Đọc train/validation arrays (cột cuối là target), kiểm tra dữ liệu hữu hạn và feature count so với preprocessor, chạy Optuna HPO cho từng metric được chọn, lưu model tốt nhất và JSON report. Validation split được dùng để chọn model; test split không được đọc trong stage này. Với cấu hình mặc định có nhiều metric, mỗi model được lưu thành `best_model_<metric_name>.pkl`; tên `best_model.pkl` chỉ được dùng nguyên trạng khi chạy một metric.
-- **Chạy trực tiếp:** `python src/pipelines/ml_pipelines/calories_pred/model_train.py`
-- **Xem trials:** Sau khi chạy training ít nhất một lần, mở dashboard bằng `optuna-dashboard sqlite:///Artifacts/optuna/calories.db --host 127.0.0.1 --port 8080`, rồi truy cập `http://127.0.0.1:8080`. Dashboard và training dùng chung SQLite storage; nhấn `Ctrl+C` để dừng dashboard.
+## DVC stage `calories_train`
 
-### Cấu hình YAML
+`dvc.yaml` khai báo lệnh training, artifacts đầu vào, hai YAML config, thư mục output models và training report metric. Script `src/scripts/setup_dvc_stages.sh` cũng tạo stage này nhưng danh sách dependencies hiện không giống `dvc.yaml`: script có thêm `dvc_handler.py`, `mlflow_tracker.py`, `exception.py`; trong khi `model_train.py` import trực tiếp `mlflow_tracker.py` nhưng dependency này hiện thiếu trong stage ở `dvc.yaml`.
 
-#### `hydra_config.yaml` (`config/pipelines/ml_calories/hydra_config.yaml`)
+`dvc repro calories_train` chạy riêng training stage; `dvc repro calories_package` chạy downstream pipeline theo dependencies trong DVC.
 
-- **Vai trò:** Khai báo cấu hình Hydra cho entrypoint huấn luyện, experiment settings, thư mục chạy, logging và Optuna storage. Optuna được gọi trực tiếp bởi `ModelTrainer`; cấu hình không phụ thuộc `hydra-optuna-sweeper`.
-- **Cách gọi trong code:** `@hydra.main(config_path="../../../../config/pipelines/ml_calories", config_name="hydra_config")`; entrypoint nhận `cfg: DictConfig`.
+## YAML
+
+### `hydra_config.yaml` (`config/pipelines/ml_calories/hydra_config.yaml`)
+
+- **Vai trò:** Cấu hình Hydra cho entrypoint, ánh xạ train params, Optuna storage và thư mục chạy/logging.
+- **Cách gọi trong code:** Decorator `@hydra.main(config_path="../../../../config/pipelines/ml_calories", config_name="hydra_config")` trên `main(cfg)`.
 - **Cây cấu trúc (Schema rút gọn):**
   ```yaml
-  defaults: [_self_, train_params, override hydra/launcher: joblib]
+  defaults:
+    - _self_
+    - train_params
+    - override hydra/launcher: joblib
+
   task:
     pipeline_name: calories_prediction
     debug: false
     seed: 42
+
   training:
     experiment_name: ${train_params.mlflow.experiment_name}
     tracking_uri: ${train_params.mlflow.tracking_uri}
-    direction: auto
+    direction: ${train_params.direction}
     metric_name: ${train_params.metric_name}
     metric_names: ${train_params.metric_names}
     n_trials: 20
-    n_jobs: 1
+    n_jobs: -1
     model_name: ${train_params.model_type}
     seed: ${task.seed}
+
   optuna:
     study_name: calories_regression
     storage: sqlite:///Artifacts/optuna/calories.db
+
   hydra:
     mode: RUN
-    run.dir: Artifacts/runs/ml_calories/${now:%Y-%m-%d}/${now:%H-%M-%S}
-    sweep.dir: Artifacts/runs/ml_calories/multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    run:
+      dir: Artifacts/runs/ml_calories/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    sweep:
+      dir: Artifacts/runs/ml_calories/multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
     launcher:
-      n_jobs: 1
+      _target_: hydra_plugins.hydra_joblib_launcher.joblib_launcher.JoblibLauncher
+      n_jobs: -1
   ```
-- **Lưu ý:** `optuna.storage` là SQLite URL mà `ModelTrainer` sử dụng để lưu study, đồng thời là URL đầu vào cho `optuna-dashboard`. Thư mục database được tạo tự động; mỗi metric dùng study riêng với tên `<study_name>_<metric_name>` để không trộn các hướng tối ưu khác nhau. Mỗi lần chạy sẽ thêm `training.n_trials` trials vào study tương ứng.
+- **Lưu ý:** `training.n_jobs: -1` được truyền vào `Optuna Study.optimize`; `hydra.launcher.n_jobs` thuộc launcher Hydra và không phải nguồn `n_jobs` của Optuna. Cấu hình chạy hiện là `mode: RUN`, không phải Hydra multirun. `optuna.storage` là SQLite study storage; đường dẫn tương đối được code chuẩn hóa từ `PROJECT_ROOT` và thư mục cha được tạo nếu cần.
 
-#### `train_params.yaml` (`config/pipelines/ml_calories/train_params.yaml`)
+### `train_params.yaml` (`config/pipelines/ml_calories/train_params.yaml`)
 
-- **Vai trò:** Cung cấp tham số huấn luyện, đường dẫn artifacts và thông tin tracking MLflow cho Calories Prediction.
-- **Cách gọi trong code:** Được merge qua `defaults` của Hydra; truy cập bằng `cfg.train_params` hoặc các interpolation `${train_params...}` trong `hydra_config.yaml`.
+- **Vai trò:** Tham số model/metric, artifact paths và MLflow settings được merge vào Hydra config dưới `train_params`.
+- **Cách gọi trong code:** `hydra_config.yaml` nạp group `train_params`; `run_training()` đọc `cfg.train_params.artifacts` và các interpolation ở `cfg.training`.
 - **Cây cấu trúc (Schema rút gọn):**
   ```yaml
   train_params:
@@ -85,52 +108,44 @@ Khởi tạo/cập nhật cấu hình các stage bằng `bash src/scripts/setup_
     mlflow:
       experiment_name: calories_pred
       run_name: calories_training
-      tracking_uri: ${oc.env:MLFLOW_TRACKING_URI,sqlite:///mlflow.db}
+      tracking_uri: ${oc.env:MLFLOW_TRACKING_URI,https://dagshub.com/KingCarl2000/NutritionAI_V1.mlflow}
       log_params: true
       log_metrics: true
       register_model: true
   ```
-- **Lưu ý:** `MLFLOW_TRACKING_URI` tùy chọn; khi không đặt, URI mặc định là `sqlite:///mlflow.db`. Trong `model_train.py`, các trường artifact, `model_type`, metric và experiment/tracking URI được dùng trực tiếp; một số giá trị như `random_state`, `batch_size`, `learning_rate`, `n_estimators`, `max_depth`, `log_params`, `log_metrics` và `register_model` không được entrypoint hiện tại đọc trực tiếp.
+- **Lưu ý:** Các key `random_state`, `batch_size`, `learning_rate`, `n_estimators`, `max_depth`, `artifacts.training_output_dir`, `mlflow.run_name`, `log_params`, `log_metrics`, `register_model` hiện không được code đọc theo đúng vị trí này. `model_train.py` dùng `task.seed` (qua `training.seed`) cho Optuna sampler; run name dùng `cfg.training.run_name` hoặc fallback `"calories_training"`. `MLFLOW_TRACKING_URI` tùy chọn; mặc định là DagsHub, không phải SQLite.
 
-### Module Python
+## Python modules
 
-#### `model_train.py` (`src/pipelines/ml_pipelines/calories_pred/model_train.py`)
+### `model_train.py` (`src/pipelines/ml_pipelines/calories_pred/model_train.py`)
 
-- **Vai trò:** Hydra entrypoint điều phối HPO cho một hoặc nhiều metric, kiểm tra input artifacts và ghi model/report của stage.
-- **Import chuẩn:** `from src.pipelines.ml_pipelines.calories_pred.model_train import run_training`
+- **Vai trò:** Hydra entrypoint kiểm tra arrays/preprocessor, chạy tuning theo metric, lưu model pipelines và training report.
+- **Import chuẩn:**
+  ```python
+  from src.pipelines.ml_pipelines.calories_pred.model_train import (
+      run_training,
+      main,
+      METRICS,
+  )
+  ```
 - **Public Interface (Stub):**
   ```python
   PROJECT_ROOT: Path
   CONFIG_PATH: str
-  METRICS: dict[str, tuple[Callable[[Any, Any], float], str]]
+  METRICS: Dict[str, Tuple[Callable[[Any, Any], float], str]]
 
-  def run_training(cfg: DictConfig) -> dict[str, Any]:
-      """Huấn luyện/tối ưu model và ghi training report."""
-      ...
-
-  def main(cfg: DictConfig) -> None:
-      """Hydra entrypoint gọi run_training(cfg)."""
-      ...
+  def run_training(cfg: DictConfig) -> Dict[str, Any]: ...
+  def main(cfg: DictConfig) -> None: ...
   ```
-- **Lưu ý:** Mỗi `.npy` phải là mảng 2D hữu hạn có ít nhất hai cột; cột cuối là target. Số feature phải khớp với `preprocessing.pkl`. Metric hỗ trợ gồm MSE, RMSE, RMSLE (minimize) và R² (maximize); `direction: auto` lấy hướng tối ưu từ metric.
+- **Lưu ý:** Metrics hỗ trợ `mean_squared_error`, `root_mean_squared_error`, `root_mean_squared_log_error` (minimize) và `r2_score` (maximize). `metric_name` là `auto` thì chạy `metric_names`; tên phải hợp lệ và không trùng. Trước tuning, code nạp `train.npy`/`val.npy` với `allow_pickle=False`, kiểm tra finite values và feature count. Chỉ validation được dùng để chọn trial; test không tham gia.
 
-## Stage `calories_package`
+### `model_trainer.py` (`utils/ml_utils/model/model_trainer.py`)
 
-- **Dependencies DVC:** training report, inference pipelines trong `Artifacts/data/ml_calories/models`, `service.py`, BentoML build config và dependency manifests.
-- **Luồng chạy:** `model_train.py` lưu một sklearn `Pipeline` cho từng metric, gồm cả preprocessing và estimator. `model_package.py` đăng ký các pipeline đó vào BentoML Model Store, sau đó chạy `bentoml build` với `config/pipelines/ml_calories/bentofile.yaml`.
-- **Output:** `Artifacts/data/ml_calories/bentoml` chứa BentoML Model Store và bundle; DVC quản lý toàn bộ thư mục này. Không cần truy cập MLflow trong bước packaging.
-- **Chạy local:** sau `dvc repro calories_package`, dùng cùng BentoML store:
-  ```bash
-  export BENTOML_HOME=Artifacts/data/ml_calories/bentoml
-  bentoml serve calories-prediction:latest --port 3000
+- **Vai trò:** Điều phối Optuna study, nested MLflow runs, chọn trial tốt nhất và lưu wrapper model.
+- **Import chuẩn:**
+  ```python
+  from utils.ml_utils.model.model_trainer import ModelTrainer
   ```
-  Trong PowerShell, đặt `$env:BENTOML_HOME = (Resolve-Path "Artifacts/data/ml_calories/bentoml").Path` trước khi chạy lệnh `bentoml serve`.
-- **Container:** với cùng `BENTOML_HOME`, chạy `bentoml containerize calories-prediction:latest` để tạo image triển khai bằng Docker; cần Docker daemon hoạt động.
-
-#### `model_trainer.py` (`utils/ml_utils/model/model_trainer.py`)
-
-- **Vai trò:** Chạy Optuna trials, quản lý nested MLflow runs, chọn trial tốt nhất và xuất model/params.
-- **Import chuẩn:** `from utils.ml_utils.model.model_trainer import ModelTrainer`
 - **Public Interface (Stub):**
   ```python
   class ModelTrainer:
@@ -138,12 +153,12 @@ Khởi tạo/cập nhật cấu hình các stage bằng `bash src/scripts/setup_
           self,
           experiment_name: str,
           direction: str = "maximize",
-          eval_metric_fn: Callable[[Any, Any], float] | None = None,
-          pruner: optuna.pruners.BasePruner | None = None,
-          tracking_uri: str | None = "sqlite:///mlflow.db",
+          eval_metric_fn: Optional[Callable[[Any, Any], float]] = None,
+          pruner: Optional[optuna.pruners.BasePruner] = None,
+          tracking_uri: Optional[str] = None,
           seed: int = 42,
-          metric_name: str | None = None,
-          storage: Any | None = None,
+          metric_name: Optional[str] = None,
+          storage: Optional[Any] = None,
       ) -> None: ...
 
       def optimize_and_train(
@@ -153,108 +168,142 @@ Khởi tạo/cập nhật cấu hình các stage bằng `bash src/scripts/setup_
           X_val: Any,
           y_val: Any,
           n_trials: int = 50,
-          study_name: str | None = None,
-          timeout: float | None = None,
+          study_name: Optional[str] = None,
+          timeout: Optional[float] = None,
           n_jobs: int = 1,
-          model_name: str | None = None,
-          model_output_path: str | Path | None = None,
+          model_name: Optional[str] = None,
+          model_output_path: Optional[str | Path] = None,
           show_progress_bar: bool = False,
-      ) -> tuple[BaseModelWrapper, dict[str, Any], float]: ...
+      ) -> Tuple[BaseModelWrapper, Dict[str, Any], float]: ...
 
       def save_best_model(self, file_path: str | Path) -> None: ...
   ```
-- **Lưu ý:** Yêu cầu tối thiểu một trial hoàn tất; nếu không có trial hoàn tất hoặc không có model tốt nhất, hàm raise lỗi. Mặc định dùng TPESampler với seed cấu hình và MedianPruner.
+- **Lưu ý:** Dùng `TPESampler(seed=seed)` và mặc định `MedianPruner`. Với `study_name` có giá trị, study được tạo bằng `load_if_exists=True`, nên các lần chạy dùng lại study và thêm trials vào storage. Không có trial hoàn thành thì raise `RuntimeError`.
 
-#### `model_factory.py` (`utils/ml_utils/model/model_factory.py`)
+### `model_factory.py` (`utils/ml_utils/model/model_factory.py`)
 
-- **Vai trò:** Tạo regression estimators, gợi ý hyperparameters và bọc estimator bằng API fit/predict/persistence thống nhất.
-- **Import chuẩn:** `from utils.ml_utils.model.model_factory import BaseModelWrapper, ModelFactory`
+- **Vai trò:** Định nghĩa regression estimators, search space Optuna và wrapper API fit/predict/save/load.
+- **Import chuẩn:**
+  ```python
+  from utils.ml_utils.model.model_factory import BaseModelWrapper, ModelFactory
+  ```
 - **Public Interface (Stub):**
   ```python
   class BaseModelWrapper:
-      def __init__(self, estimator: Any, model_name: str, pruning_metric: str = "rmse") -> None: ...
+      def __init__(
+          self,
+          estimator: Any,
+          model_name: str,
+          pruning_metric: str = "rmse",
+      ) -> None: ...
+
       def fit(
-          self, X: Any, y: Any, X_val: Any = None, y_val: Any = None,
-          trial: optuna.Trial | None = None, **fit_params: Any
+          self,
+          X: Any,
+          y: Any,
+          X_val: Optional[Any] = None,
+          y_val: Optional[Any] = None,
+          trial: Optional[Trial] = None,
+          **fit_params: Any,
       ) -> BaseModelWrapper: ...
+
       def predict(self, X: Any) -> Any: ...
       def predict_proba(self, X: Any) -> Any: ...
       def save(self, path: str | Path) -> None: ...
+
       @classmethod
       def load(cls, path: str | Path) -> BaseModelWrapper: ...
 
   class ModelFactory:
       @staticmethod
-      def suggest_hyperparameters(trial: optuna.trial.BaseTrial, model_name: str | None = None) -> dict[str, Any]: ...
+      def suggest_hyperparameters(
+          trial: BaseTrial,
+          model_name: Optional[str] = None,
+      ) -> Dict[str, Any]: ...
+
       @staticmethod
-      def create_model(model_name: str, params: dict[str, Any] | None = None) -> BaseModelWrapper: ...
+      def create_model(
+          model_name: str,
+          params: Optional[Dict[str, Any]] = None,
+      ) -> BaseModelWrapper: ...
+
       @staticmethod
       def create_model_from_trial(
-          trial: optuna.trial.BaseTrial, model_name: str | None = None
-      ) -> tuple[BaseModelWrapper, str]: ...
+          trial: BaseTrial,
+          model_name: Optional[str] = None,
+      ) -> Tuple[BaseModelWrapper, str]: ...
   ```
-- **Lưu ý:** Model aliases chuẩn hóa thành `ridge`, `random_forest`, `gradient_boosting` hoặc `xgboost`; model không hỗ trợ sẽ raise `ValueError`. XGBoost có callback pruning theo validation iterations; `predict_proba` không phù hợp với các regression estimators hiện tại.
+- **Lưu ý:** Model types hiện gồm Ridge, Random Forest, Gradient Boosting và XGBoost; alias không hỗ trợ sẽ raise `ValueError`. Với XGBoost, pruning callback báo metric `rmse` theo từng iteration dù study có thể tối ưu metric khác; đặc biệt khi maximize R², metric pruning có hướng trái ngược với objective.
 
-#### `search_space.py` (`src/pipelines/ml_pipelines/calories_pred/search_space.py`)
+### `search_space.py` (`src/pipelines/ml_pipelines/calories_pred/search_space.py`)
 
-- **Vai trò:** Khai báo search space Optuna theo điều kiện cho model type và các tham số tương ứng.
-- **Import chuẩn:** `from src.pipelines.ml_pipelines.calories_pred.search_space import get_search_space`
+- **Vai trò:** Chứa một search space Optuna khác cho model type/batch size và một số hyperparameters.
+- **Import chuẩn:**
+  ```python
+  from src.pipelines.ml_pipelines.calories_pred.search_space import get_search_space
+  ```
 - **Public Interface (Stub):**
   ```python
-  def get_search_space(trial: optuna.trial.Trial) -> dict[str, object]:
-      """Trả về model type và các hyperparameters được gợi ý cho trial."""
-      ...
+  def get_search_space(trial) -> Dict[str, object]: ...
   ```
-- **Lưu ý:** Được `hydra_config.yaml` tham chiếu làm `custom_search_space`; `model_train.py` không gọi hàm này trực tiếp trong luồng `RUN` hiện tại. File này chưa được khai báo trong `deps` của stage `calories_train`, nên DVC không tự phát hiện thay đổi nội dung của nó.
+- **Lưu ý:** File này không được `model_train.py`, `ModelTrainer` hoặc `ModelFactory` gọi; `hydra_config.yaml` hiện không khai báo `custom_search_space`. Search space đang chạy thực tế nằm trong `ModelFactory.suggest_hyperparameters()`. File này cũng không được khai báo trong `calories_train.deps`.
 
-#### `dvc_handler.py` (`src/data_io/dvc_handler.py`)
+### `mlflow_tracker.py` (`src/nutrition_core/logging/mlflow_tracker.py`)
 
-- **Vai trò:** Adapter đọc dataset/model/metrics từ DVC và cung cấp retry/fallback thông qua decorator.
-- **Import chuẩn:** `from src.data_io.dvc_handler import DVCHandler`
+- **Vai trò:** Cấu hình MLflow và log model với signature, input example cùng dependencies.
+- **Import chuẩn:**
+  ```python
+  from src.nutrition_core.logging.mlflow_tracker import MLOpsTracker
+  ```
 - **Public Interface (Stub):**
   ```python
-  class DVCHandler:
-      def __init__(self, repo: str | None = None, rev: str | None = None) -> None: ...
-      def get_dataset(
-          self, data_path: str, format_type: str = "csv",
-          fallback_path: str | None = None,
-      ) -> pd.DataFrame: ...
-      def get_latest_model(self, model_path: str, framework: str = "sklearn") -> Any: ...
-      def get_metrics(self, metrics_path: str = "metrics.json") -> DVCMetricsNormalizedSchema: ...
-      def add_data(self, file_path: str) -> None: ...
+  class MLOpsTracker:
+      def __init__(
+          self,
+          experiment_name: str,
+          tracking_uri: Optional[str] = None,
+      ): ...
+
+      def start_run(self, run_name: Optional[str] = None): ...
+      def log_params_and_metrics(
+          self,
+          params: Optional[Dict[str, Any]] = None,
+          metrics: Optional[Dict[str, float]] = None,
+          step: Optional[int] = None,
+      ): ...
+
+      def log_model(
+          self,
+          model: Any,
+          artifact_path: str = "model",
+          framework: str = "sklearn",
+          signature: Any = None,
+          input_example: Any = None,
+          model_name: Optional[str] = None,
+      ): ...
   ```
-- **Lưu ý:** `model_train.py` hiện đọc `.npy` và preprocessor trực tiếp bằng NumPy/joblib, không gọi `DVCHandler`; file vẫn được khai báo là dependency trong stage DVC. `add_data()` hiện là no-op có cảnh báo vì output được DVC pipeline quản lý.
+- **Lưu ý:** `model_train.py` gọi `log_model()` cho từng metric, truyền sklearn `Pipeline`, input example/signature và tên `calories_<metric>`. `mlflow_tracker.py` được import trực tiếp nhưng hiện thiếu trong `dvc.yaml` dependencies; script `setup_dvc_stages.sh` có khai báo.
 
-#### `logger.py` (`src/nutrition_core/logging/logger.py`)
+### `logger.py` (`src/nutrition_core/logging/logger.py`)
 
-- **Vai trò:** Cấu hình logger chung cho console và các file log phân loại; cung cấp decorator đo thời gian và xử lý lỗi DVC/validation.
-- **Import chuẩn:** `from src.nutrition_core.logging.logger import logger, monitor_performance, dvc_error_handler`
+- **Vai trò:** Cung cấp logger chung cho entrypoint training.
+- **Import chuẩn:**
+  ```python
+  from src.nutrition_core.logging.logger import logger
+  ```
 - **Public Interface (Stub):**
   ```python
   logger: logging.Logger
-
-  def monitor_performance(time_limit: float = 5.0) -> Callable[..., Any]: ...
-  def dvc_error_handler(
-      max_retries: int = 3, retry_delay: int = 2, fallback_func: Callable[..., Any] | None = None
-  ) -> Callable[..., Any]: ...
-  def validation_error_handler() -> Callable[..., Any]: ...
   ```
-- **Lưu ý:** Module tạo thư mục log dưới `logs/` khi import. Training entrypoint dùng `logger`; DVC handler dùng `dvc_error_handler`.
+- **Lưu ý:** Import module khởi tạo log handlers và thư mục log theo ngày dưới `logs/`; Hydra cũng cấu hình console/file logging riêng cho job.
 
-#### `exception.py` (`src/nutrition_core/exception/exception.py`)
+## Các điểm cần cải thiện / xác minh
 
-- **Vai trò:** Định nghĩa các exception dùng chung cho data, ML, database và model training.
-- **Import chuẩn:** `from src.nutrition_core.exception.exception import MLPipelineException, ModelTrainingError, ModelEvaluationError`
-- **Public Interface (Stub):**
-  ```python
-  class NutritionBaseException(Exception): ...
-  class DataPipelineException(NutritionBaseException): ...
-  class MLPipelineException(NutritionBaseException): ...
-  class ModelTrainingError(MLPipelineException): ...
-  class ModelEvaluationError(MLPipelineException): ...
-  ```
-- **Lưu ý:** `model_train.py` và `ModelTrainer` hiện chưa raise các exception ML chuyên biệt này; chúng thường raise `ValueError`, `RuntimeError` hoặc lỗi thư viện. File được khai báo là dependency DVC.
-
-## Ghi chú về khai báo dependency
-
-Stage `calories_train` trong `setup_dvc_stages.sh` theo dõi `model_train.py`, `model_factory.py`, `model_trainer.py`, `dvc_handler.py`, `logger.py`, `exception.py` cùng artifacts đầu vào. Trong code đang chạy, `model_train.py` gọi `ModelTrainer` và logger; `ModelTrainer` gọi `ModelFactory`. `dvc_handler.py` và `exception.py` được liệt kê trong dependency của DVC nhưng không được import trực tiếp bởi entrypoint/trainer. `search_space.py` được tham chiếu trong cấu hình Hydra nhưng không nằm trong dependency list của stage. `mlflow_tracker.py` cũng không nằm trong dependency list; `ModelTrainer` ghi tracking trực tiếp qua MLflow API.
+1. **Đồng bộ DVC stage:** thêm `src/nutrition_core/logging/mlflow_tracker.py` vào `dvc.yaml` vì training import trực tiếp; thống nhất dependencies giữa `dvc.yaml` và `setup_dvc_stages.sh`. Loại `dvc_handler.py`/`exception.py` khỏi script nếu không có dependency gián tiếp cần theo dõi.
+2. **Dọn hoặc nối các tham số chưa dùng:** `random_state`, `batch_size`, `learning_rate`, `n_estimators`, `max_depth`, `training_output_dir`, `mlflow.run_name`, `log_params`, `log_metrics`, `register_model` hiện không điều khiển phần tương ứng trong code. Một số tham số dường như thuộc search space cũ; chọn một implementation chuẩn và xóa phần thừa.
+3. **Làm rõ seed:** `task.seed` chỉ seed Optuna TPE; estimators trong `ModelFactory` dùng `random_state=42` cố định. Truyền seed nhất quán xuống model factory nếu cần tái lập theo cấu hình.
+4. **Sửa pruning theo objective:** XGBoost callback luôn báo RMSE, trong khi study có thể maximize R² hoặc minimize metric khác. Truyền metric/direction đúng vào callback hoặc chỉ bật iterative pruning khi metric tương thích.
+5. **Quản lý vòng đời Optuna study:** SQLite storage nằm dưới `Artifacts/optuna` nhưng không phải DVC input/output; `load_if_exists=True` khiến kết quả phụ thuộc trials từ các lần chạy trước. Quy định rõ resume hay tạo study mới, và cân nhắc giới hạn song song (`training.n_jobs: -1`) với SQLite storage.
+6. **Làm rõ MLflow registration:** `mlflow.register_model` trong YAML chưa được đọc; code log MLflow model thông qua `MLOpsTracker.log_model()`. Xác định yêu cầu là log artifact/logged model hay đăng ký Model Registry thật, rồi nối config/API tương ứng.
+7. **Đồng bộ report với consumer:** training report lưu score/params/model paths/MLflow URI và trial counts; `trials.total` là tổng số trials trong persistent study, không chỉ số mới của lần chạy. Ghi rõ semantics này cho dashboard/monitoring.
+8. **Theo dõi module search space:** nếu `search_space.py` được giữ làm logic chính, tích hợp nó vào `ModelTrainer`/Hydra và khai báo DVC dependency; nếu không, loại bỏ module để tránh hai search space khác nhau.

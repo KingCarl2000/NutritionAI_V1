@@ -1,218 +1,241 @@
-# DATA INGESTION PIPELINE SPECIFICATION (`calories_ingest`)
+# Calories Prediction — Data Ingestion
 
-Tài liệu đặc tả kỹ thuật toàn diện cho luồng **Data Ingestion** thuộc hệ thống `NutritionAI_V1`. Tài liệu này được thiết kế tối ưu cho AI/LLM và kỹ sư hệ thống nhằm mục đích:
-1. Hiểu rõ luồng dữ liệu từ tầng Pre-Ingestion (PostgreSQL) đến tầng Feature Store, DVC Artifacts và tầng Downstream Validation (`data_val.py`).
-2. Nắm bắt chính xác các **hàm con (sub-functions)**, **decorators**, **cấu trúc khóa YAML thực tế**, và **hợp đồng dữ liệu (Data Contract)** để viết mã tích hợp hoặc mở rộng sang các domain mới (ví dụ: `recipes`, `users`).
+Tài liệu mô tả stage `calories_ingest` theo cấu hình và mã nguồn hiện tại, giúp lần theo cấu trúc dự án, hợp đồng dữ liệu và các điểm cần rà soát. Các tên file bên dưới dùng đường dẫn tương đối từ thư mục gốc repository.
 
----
-
-## 1. Định nghĩa DVC Stage & I/O Contract
-
-Luồng `calories_ingest` được quản lý phiên bản và tái lập thông qua DVC (`dvc.yaml`).
-
-### Lệnh khởi tạo DVC Stage
-```bash
-dvc stage add --force -n calories_ingest \
-  -d src/pipelines/ml_pipelines/calories_pred/data_ingest.py \
-  -d src/data_io/base_extractor.py \
-  -d src/data_io/dvc_handler.py \
-  -d src/nutrition_core/logging/logger.py \
-  -d src/nutrition_core/logging/mlflow_tracker.py \
-  -p config/pipelines/ml_calories/data_ingestion.yaml: \
-  -p config/datasets/calories.yaml: \
-  -o Artifacts/data/ml_calories/raw \
-  -M Artifacts/reports/ml_calories/ingestion/ingestion_report.json \
-  python src/pipelines/ml_pipelines/calories_pred/data_ingest.py
-```
-
-### Bảng Hợp đồng Đầu vào / Đầu ra (I/O Contract)
-
-| Phân loại DVC | Đường dẫn (Path) | Vai trò & Trạng thái Thực tế |
-| :--- | :--- | :--- |
-| **Entrypoint** | `src/pipelines/ml_pipelines/calories_pred/data_ingest.py` | Script thực thi chính, chứa class điều phối `CaloriesDataIngestion`. |
-| **Dependency (`-d`)** | `src/data_io/base_extractor.py` | Lớp trừu tượng `BasePostgresExtractor` xử lý kết nối DB và ép kiểu DataFrame. |
-| **Dependency (`-d`)** | `src/data_io/dvc_handler.py` | Lớp `DVCHandler` quản lý `dvc add`, `dvc pull` và cơ chế fallback cục bộ. |
-| **Dependency (`-d`)** | `src/nutrition_core/logging/logger.py` | Cung cấp `logger` đa luồng và các decorator (`@monitor_performance`, `@dvc_error_handler`). |
-| **Dependency (`-d`)** | `src/nutrition_core/logging/mlflow_tracker.py` | Lớp `MLOpsTracker` ghi nhận metrics, params, data lineage và system logs lên MLflow. |
-| **Params (`-p`)** | `config/pipelines/ml_calories/data_ingestion.yaml` | Cấu hình pipeline: thông tin bảng DB, tỷ lệ chia tập (`data_split`), thư mục xuất (`feature_store`). |
-| **Params (`-p`)** | `config/datasets/calories.yaml` | Cấu hình dataset: metadata nguồn `raw.calories`, `target_column`, `columns_to_drop`. |
-| **Output (`-o`)** | `Artifacts/data/ml_calories/raw` | Thư mục được DVC theo dõi (cùng `data.dvc` ở root), xuất ra 4 file CSV:<br>• `current_data.csv` (100% dữ liệu nguồn - 15.000 dòng)<br>• `train.csv` (70% - 10.500 dòng)<br>• `val.csv` (15% - 2.250 dòng)<br>• `test.csv` (15% - 2.250 dòng) |
-| **Metrics (`-M`)** | `Artifacts/reports/ml_calories/ingestion/ingestion_report.json` | Khai báo DVC metric với **`cache: false`**. Lưu thông số cấu hình, số dòng sau chia tập và trạng thái (`SUCCESS`). |
-
-> **Lưu ý vận hành (Workspace State):** Trong thực tế triển khai, các file trung gian tùy chọn như `docs/architecture/tables_created_report.yaml` hoặc `config/pipelines/ml_calories/calories_data_schema.json` có thể không tồn tại sẵn trong workspace; pipeline `calories_ingest` hoạt động độc lập và lấy nguồn sự thật trực tiếp từ `config/datasets/calories.yaml` và `config/pipelines/ml_calories/data_ingestion.yaml`.
-
----
-
-## 2. Luồng Dữ Liệu Tổng Thể & Liên Kết Liên Tầng (End-to-End Flow)
-
-Quy trình dữ liệu xung quanh `calories_ingest` gồm 3 giai đoạn nối tiếp:
-
-### Giai đoạn 1: Pre-Ingestion & Profiling (Chạy độc lập qua `src/scripts`)
-1. **DDL Migration (`create_tables.py` / Alembic):** Đọc cấu hình YAML để khởi tạo bảng vật lý `raw.calories` trên PostgreSQL.
-2. **Bulk ETL (`run_db_bulk_load.py` -> `PostgresBulkLoader`):** Nạp dữ liệu thô từ CSV vào PostgreSQL bằng lệnh `COPY FROM STDIN` tốc độ cao.
-3. **EDA Profiling (`eda_report.py`):** Truy vấn mẫu từ PostgreSQL (`LIMIT 10000`) để xuất bộ báo cáo phân tích khám phá tại `Artifacts/EDA_reports/calories_dataset_schema.html` và `Artifacts/EDA_reports/calories_metrics.json`.
-
-### Giai đoạn 2: Core Data Ingestion (`calories_ingest` stage)
-1. **Initiate & Load Config:** Khởi tạo `MLOpsTracker`, nạp cấu hình từ `data_ingestion.yaml` và `calories.yaml`.
-2. **Extract from PostgreSQL:** Truy vấn bảng `raw.calories` thông qua SQLAlchemy Pool, tự động làm phẳng JSONB (nếu có) và chuẩn hóa kiểu dữ liệu (Pandas/NumPy). Ghi nhận **Data Lineage** lên MLflow.
-3. **Drop Columns & Schema Alignment:** Loại bỏ các cột không cần thiết khai báo trong `columns_to_drop`.
-4. **Split Train/Val/Test:** Chia tập dữ liệu thành 3 phần độc lập (`train`: 70%, `val`: 15%, `test`: 15%) với `random_state: 42`.
-5. **Export & Versioning:** Lưu 4 file `.csv` vào `Artifacts/data/ml_calories/raw`, kích hoạt `dvc add` nếu `dvc_tracked: true`, xuất `ingestion_report.json` (`cache: false`) và đẩy toàn bộ log lên MLflow.
-
-### Giai đoạn 3: Downstream Handshake (`calories_validate` stage)
-* Thư mục `Artifacts/data/ml_calories/raw` đóng vai trò là `input_dir` trực tiếp cho bước kiểm định (`src/pipelines/ml_pipelines/calories_pred/data_val.py`).
-* Dữ liệu đầu ra của Ingestion phải thỏa mãn ràng buộc lược đồ Pandera (`MlCaloriesInputSchema` và `MlCaloriesTrainingSchema` trong `config/pipelines/ml_calories/calories_schema.py`) và ngưỡng lỗi tối đa `error_threshold: 0.05` (5%) theo `config/pipelines/global.yaml`.
-
----
-
-## 3. Sơ đồ Gọi Hàm Con & Chi Tiết API (Call Graph & Sub-functions)
-
-AI cần tuân thủ chính xác chuỗi gọi hàm con dưới đây khi phân tích hoặc viết mã mở rộng:
+## Tổng quan pipeline
 
 ```text
-CaloriesDataIngestion.run(report_output_dir)
- ├── MLOpsTracker.start_run(run_name="data_ingestion")
- ├── CaloriesDataIngestion.extract()
- │    └── CaloriesDataIngestion.extract_data_from_postgresql()   [@monitor_performance(time_limit=30)]
- │         └── BasePostgresExtractor.fetch_as_dataframe(...)     [@monitor_performance(time_limit=10.0)]
- │              ├── BasePostgresExtractor._get_connection()      -> src.postgres.core.connection.get_engine()
- │              ├── pd.read_sql(sqlalchemy.text(query), conn)
- │              ├── BasePostgresExtractor._convert_data_types(...)
- │              └── MLOpsTracker.log_dataset_lineage(df, dataset_name, source_uri)
- ├── CaloriesDataIngestion.process_and_split_data(df)            [@monitor_performance()]
- │    └── sklearn.model_selection.train_test_split(...)
- ├── CaloriesDataIngestion.export_to_feature_store(...)          [@monitor_performance(time_limit=15.0)]
- │    ├── pd.DataFrame.to_csv(...)                               -> current_data.csv, train.csv, val.csv, test.csv
- │    └── DVCHandler.add_data(file_path=export_dir)              [@dvc_error_handler]
- ├── MLOpsTracker.log_params_and_metrics(params, metrics)
- ├── CaloriesDataIngestion.export_ingestion_report(report_dir, metrics, params)
- │    └── MLOpsTracker.log_artifact_file(local_path, artifact_path)
- └── MLOpsTracker.end_run(status="FINISHED")
-      └── MLOpsTracker.upload_system_logs()
+PostgreSQL: raw.calories
+  -> src/pipelines/ml_pipelines/calories_pred/data_ingest.py
+  -> Artifacts/data/ml_calories/raw/
+       current_data.csv, train.csv, val.csv, test.csv
+  -> calories_validate (data_val.py)
+  -> Artifacts/data/ml_calories/validated/
 ```
 
-### Chi tiết Chữ ký Hàm & Module Thành phần
+- **Entrypoint:** `python src/pipelines/ml_pipelines/calories_pred/data_ingest.py`.
+- **DVC stage:** `calories_ingest` trong `dvc.yaml`; `src/scripts/setup_dvc_stages.sh` cũng khai báo stage này.
+- **Nguồn dữ liệu:** bảng PostgreSQL lấy từ `database.schema_name` và `database.table_name` trong `data_ingestion.yaml`.
+- **Trích xuất:** `CaloriesDataIngestion` gọi `BasePostgresExtractor.fetch_as_dataframe()`, đặt `User_ID` làm index và gửi thông tin lineage lên MLflow.
+- **Chia tập:** theo các tỷ lệ train/validation/test; mã hiện tại cố định `random_state=42`.
+- **Đầu ra:** bốn CSV trong `Artifacts/data/ml_calories/raw/`. `data_val.yaml` dùng thư mục này làm `input_dir` và kiểm tra ba split cùng `current_data.csv`.
+- **Báo cáo:** entrypoint truyền `Artifacts/reports/ml_calories/ingestion` cho `run()`, tạo `ingestion_report.json`. DVC khai báo báo cáo là metric với `cache: false`.
 
-#### A. Orchestrator Class: `src/pipelines/ml_pipelines/calories_pred/data_ingest.py`
-* **`class CaloriesDataIngestion(BasePostgresExtractor)`**
-  * `__init__(self, config: dict, tracker: MLOpsTracker = None)`: Khởi tạo `super().__init__()`, `self.dvc = DVCHandler()`, `self.tracker = tracker or MLOpsTracker(...)`, và gọi `self._load_schema()`.
-  * `_load_schema(self) -> dict`: Đọc file cấu hình dataset YAML (từ `config['schema']['data_config_file']` hoặc `json_schema_file`) bằng `yaml.safe_load()`.
-  * `extract_data_from_postgresql(self) -> pd.DataFrame`: Lấy `schema_name` (`"raw"`) và `table_name` (`"calories"`) từ `config['database']` (fallback về `dataset_schema`), xây dựng câu SQL `SELECT * FROM {schema}.{table}` và gọi `self.fetch_as_dataframe(...)` với `index_col="User_ID"`.
-  * `process_and_split_data(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]`: Xóa các cột trong `columns_to_drop` (xử lý an toàn kể cả khi `User_ID` đang làm index hoặc cột), chia dữ liệu theo `config['data_split']` (`train_ratio`, `validation_ratio`, `test_ratio`, `random_state=42`).
-  * `export_to_feature_store(self, df, train_df, val_df, test_df) -> None`: Ghi 4 file (`current_data.csv`, `train.csv`, `val.csv`, `test.csv`) kèm index vào `config['feature_store']['export_dir']` (`Artifacts/data/ml_calories/raw`). Nếu `dvc_tracked=True`, gọi `self.dvc.add_data(export_dir)`.
-  * `export_ingestion_report(self, report_dir: str, metrics: dict, params: dict) -> str`: Xuất file `ingestion_report.json` (chứa tên pipeline, timestamp ISO, params, metrics số dòng và trạng thái `SUCCESS`) và gọi `self.tracker.log_artifact_file()`.
-  * `run(self, report_output_dir: str = None) -> dict`: Hàm điều phối chính quản lý vòng đời `try...except...finally` với MLflow.
+DVC stage khai báo các module extractor, DVC handler, logger và MLflow tracker là dependencies; hai YAML cấu hình được khai báo là params; thư mục raw là output. Stage tiếp theo là `calories_validate`, rồi `calories_transform`, `calories_train` và `calories_package`.
 
-#### B. Base Extractor: `src/data_io/base_extractor.py`
-* **`class BasePostgresExtractor(ABC)`**
-  * `_get_connection(self)`: Lấy connection từ pool (`src.postgres.core.connection.get_engine()`), ném `DatabaseConnectionError` nếu thất bại.
-  * `_convert_data_types(self, df: pd.DataFrame, schema_mapping: dict = None, flatten_json_cols: list = None) -> pd.DataFrame`:
-    * Làm phẳng cột JSONB thành `col_subcol`.
-    * Ép kiểu tự động: `Decimal -> float64`, `bool -> pd.BooleanDtype`, `int -> Int64`, `list/array -> np.array`.
-    * Ép kiểu tường minh theo `schema_mapping` (hỗ trợ `datetime64[ns]`).
-  * `fetch_as_dataframe(self, query: str, params: dict = None, schema_mapping: dict = None, flatten_json_cols: list = None, index_col: str = None, mlflow_tracker: MLOpsTracker = None, dataset_name: str = None) -> pd.DataFrame`: Thực thi SQL, chuẩn hóa kiểu, đặt index và log Data Lineage lên MLflow với URI `nutrition_ai_db_query_{query_hash}`.
+## YAML
 
-#### C. DVC Wrapper: `src/data_io/dvc_handler.py`
-* **`class DVCHandler`**
-  * `__init__(self, repo: str = None, rev: str = None)`
-  * `add_data(self, file_path: str) -> None`: Chạy `dvc add <file_path>` được bọc bởi `@dvc_error_handler` (tự động retry nếu lỗi lock/IO).
-  * `sync_data(self) -> None`: Chạy `dvc pull` (tự động retry tối đa 3 lần, nghỉ 2s).
-  * `get_dataset(self, data_path: str, format_type: str = 'csv') -> pd.DataFrame`: Đọc dữ liệu từ DVC remote qua `dvc.api.open`, tự động kích hoạt `_fallback_local_dataset` nếu mất kết nối remote.
+### `data_ingestion.yaml` (`config/pipelines/ml_calories/data_ingestion.yaml`)
 
-#### D. Logging & MLOps Tracking: `src/nutrition_core/logging/`
-* **`logger.py`**:
-  * `logger`: Ghi đồng thời ra Console và 3 luồng file cách ly (`oper_logs`, `warm_logs`, `error_logs`) theo cấu trúc `logs/{dir}/MM_DD_YYYY/HH_MM_SS.log`.
-  * `@monitor_performance(time_limit: float = 5.0)`: Decorator đo thời gian thực thi hàm, ghi log `WARNING` nếu vượt ngưỡng `time_limit`.
-  * `@dvc_error_handler(max_retries=3, retry_delay=2, fallback_func=None)`: Bắt lỗi DVC và ánh xạ sang `DataNotFoundError`, `VersionNotFoundError`, hoặc `RemoteStorageError`.
-* **`mlflow_tracker.py` -> `class MLOpsTracker`**:
-  * `start_run(self, run_name: str)`
-  * `log_params_and_metrics(self, params: dict, metrics: dict, step: int = None)`
-  * `log_dataset_lineage(self, df: pd.DataFrame, dataset_name: str, source_uri: str)`
-  * `log_artifact_file(self, local_path: str, artifact_path: str = None)`
-  * `log_error_and_tag(self, error_msg: str, tags: dict = None)`
-  * `end_run(self, status: str = "FINISHED")`: Tự động gọi `upload_system_logs()` trước khi đóng run.
+- **Vai trò:** Cấu hình nguồn PostgreSQL, chia tập và thư mục xuất của stage ingestion.
+- **Cách gọi trong code:** Entrypoint đọc file bằng `yaml.safe_load()` rồi truyền dict vào `CaloriesDataIngestion`; `_load_schema()` đọc thêm `schema.data_config_file`.
+- **Cây cấu trúc (Schema rút gọn):**
+  ```yaml
+  database:
+    schema_name: raw
+    table_name: calories
 
----
+  schema:
+    data_config_file: config/datasets/calories.yaml
+    target_column: Calories
 
-## 4. Cấu trúc File Cấu hình YAML & Hợp đồng Lược đồ Dữ liệu
+  data_split:
+    train_ratio: 0.70
+    test_ratio: 0.15
+    validation_ratio: 0.15
+    random_state: 42
 
-Khi viết code đọc cấu hình cho pipeline, AI cần ánh xạ đúng các khóa (keys) thực tế của hệ thống:
+  feature_store:
+    dvc_tracked: true
+    export_dir: Artifacts/data/ml_calories/raw
+  ```
+- **Lưu ý:** `schema.target_column`, `data_split.random_state` và `feature_store.dvc_tracked` hiện không được ingestion sử dụng. `schema.columns_to_drop` được đọc trong code nhưng chưa có trong file YAML này. Báo cáo không lấy thư mục từ YAML; entrypoint truyền trực tiếp đường dẫn.
 
-### 1. Pipeline Config (`config/pipelines/ml_calories/data_ingestion.yaml`)
-```yaml
-database:
-  schema_name: "raw"       # Không gian lưu trữ trong PostgreSQL
-  table_name: "calories"   # Tên bảng nguồn trong PostgreSQL
+### `calories.yaml` (`config/datasets/calories.yaml`)
 
-schema:
-  data_config_file: "config/datasets/calories.yaml"
-  json_schema_file: "config/pipelines/ml_calories/calories_data_schema.json"
-  target_column: "Calories"
-  columns_to_drop: []      # Danh sách cột loại bỏ trước khi chia tập (nếu có)
+- **Vai trò:** Mô tả bảng/dataset calories và các cột nguồn.
+- **Cách gọi trong code:** Được đọc bởi `CaloriesDataIngestion._load_schema()` qua đường dẫn `schema.data_config_file`.
+- **Cây cấu trúc (Schema rút gọn):**
+  ```yaml
+  calories:
+    db_schema: raw
+    table_name: calories
+    source_path: D:/NutritionAI_V1/Data/raw/calories.csv
+    columns:
+      User_ID: {type: integer, nullable: false, description: ""}
+      Gender: {type: categorical, nullable: false, description: ""}
+      Age: {type: integer, nullable: false, description: ""}
+      Height: {type: float, nullable: false, description: ""}
+      Weight: {type: float, nullable: false, description: ""}
+      Duration: {type: float, nullable: false, description: ""}
+      Heart_Rate: {type: float, nullable: false, description: ""}
+      Body_Temp: {type: float, nullable: false, description: ""}
+      Calories: {type: float, nullable: false, description: ""}
+    numerical_columns: [User_ID, Age, Height, Weight, Duration, Heart_Rate, Body_Temp, Calories]
+    categorical_columns: [Gender]
+  ```
+- **Lưu ý:** YAML có root key `calories`, trong khi fallback trong ingestion tìm `table_name` ở root. Hiện tại truy vấn vẫn có tên bảng vì `data_ingestion.yaml` cung cấp `database.table_name`. `source_path`, metadata cột và danh sách loại cột chưa được ingestion áp dụng; `source_path` hiện là đường dẫn tuyệt đối của môi trường phát triển.
 
-data_split:
-  train_ratio: 0.70
-  validation_ratio: 0.15
-  test_ratio: 0.15
-  random_state: 42
+## Python modules
 
-feature_store:
-  export_dir: "Artifacts/data/ml_calories/raw"
-  dvc_tracked: true
+### `data_ingest.py` (`src/pipelines/ml_pipelines/calories_pred/data_ingest.py`)
 
-reporting:
-  report_dir: "Artifacts/reports/ml_calories/ingestion"
-```
+- **Vai trò:** Điều phối trích xuất, chia tập, xuất CSV, ghi metrics MLflow và báo cáo JSON.
+- **Import chuẩn:**
+  ```python
+  from src.pipelines.ml_pipelines.calories_pred.data_ingest import CaloriesDataIngestion
+  ```
+- **Public Interface (Stub):**
+  ```python
+  class CaloriesDataIngestion(BasePostgresExtractor):
+      def __init__(
+          self,
+          config: dict,
+          tracker: Optional[MLOpsTracker] = None,
+      ) -> None: ...
 
-### 2. Dataset Config (`config/datasets/calories.yaml`)
-```yaml
-dataset_name: "calories"
-database:
-  schema_name: "raw"
-  table_name: "calories"
-schema:
-  index_col: "User_ID"
-  target_column: "Calories"
-  columns_to_drop:
-    - "created_at"
-    - "updated_at"
-```
+      def extract_data_from_postgresql(self) -> pd.DataFrame: ...
+      def process_and_split_data(self, df: pd.DataFrame): ...
+      def export_to_feature_store(
+          self,
+          df: pd.DataFrame,
+          train_df: pd.DataFrame,
+          val_df: pd.DataFrame,
+          test_df: pd.DataFrame,
+      ): ...
+      def export_ingestion_report(
+          self, report_dir: str, metrics: dict, params: dict
+      ): ...
+      def extract(self) -> pd.DataFrame: ...
+      def run(self, report_output_dir: Optional[str] = None): ...
+  ```
+- **Lưu ý:** `run()` hiện không trả về dict như một số mô tả trước đây; nó quản lý MLflow run theo context manager và chỉ ghi báo cáo offline nếu có `report_output_dir`. Module khởi tạo `DVCHandler`, nhưng không gọi handler. `export_to_feature_store()` có hai `@monitor_performance` lồng nhau (ngưỡng 30 giây và 15 giây). Câu SQL được ghép từ tên schema/bảng cấu hình; nên giới hạn/kiểm tra identifier trước khi truy vấn.
 
-### 3. Hợp đồng Cột & Ràng buộc Dữ liệu Đầu ra (Downstream Schema Contract)
-Các file CSV xuất ra tại `Artifacts/data/ml_calories/raw/*.csv` sẽ được kiểm định ngay sau đó bởi `MlCaloriesTrainingSchema` (`config/pipelines/ml_calories/calories_schema.py`). AI cần đảm bảo quá trình ép kiểu trong Ingestion không làm sai lệch cấu trúc 9 trường sau:
+### `base_extractor.py` (`src/data_io/base_extractor.py`)
 
-| Tên cột | Kiểu dữ liệu chuẩn | Ràng buộc nghiệp vụ & sinh học (Pandera) | Vai trò |
-| :--- | :--- | :--- | :--- |
-| `User_ID` | `Int64` (Index/Col) | Số nguyên dương (`>= 1`) | Định danh bản ghi |
-| `Gender` | `string` / `category` | Giá trị thuộc `["male", "female", "other"]` | Categorical Feature |
-| `Age` | `Int64` / `float64` | Trong khoảng `[0, 200]` tuổi | Numerical Feature |
-| `Height` | `float64` | Trong khoảng `[40.0, 255.0]` cm | Numerical Feature |
-| `Weight` | `float64` | Trong khoảng `[2.0, 300.0]` kg | Numerical Feature |
-| `Duration` | `float64` | Trong khoảng `[0.0, 300.0]` phút | Numerical Feature |
-| `Heart_Rate` | `float64` | Trong khoảng `[40.0, 220.0]` bpm | Numerical Feature |
-| `Body_Temp` | `float64` | Trong khoảng `[35.0, 42.5]` °C | Numerical Feature |
-| `Calories` | `float64` | Trong khoảng `[1.0, 5000.0]` kcal | **Target Column** |
+- **Vai trò:** Lớp cơ sở trích xuất DataFrame từ PostgreSQL, chuẩn hóa kiểu, tùy chọn flatten JSON và log lineage.
+- **Import chuẩn:**
+  ```python
+  from src.data_io.base_extractor import BasePostgresExtractor
+  ```
+- **Public Interface (Stub):**
+  ```python
+  class BasePostgresExtractor(ABC):
+      def _get_connection(self): ...
 
-> **Ràng buộc SLA Toàn cục (`config/pipelines/global.yaml`):**
-> * Thời gian thực thi các hàm kiểm định/ép kiểu dữ liệu không được vượt quá **10%** tổng thời gian quy trình ETL Batch (`validation_sla`).
-> * Tỷ lệ vi phạm dữ liệu tối đa ở bước kế tiếp là **5%** (`data_failure_rate`: `< 1%` auto-drop, `1% - 5%` quarantine + warning, `> 5%` fail-fast).
+      def _convert_data_types(
+          self,
+          df: pd.DataFrame,
+          schema_mapping: Optional[Dict[str, Any]] = None,
+          flatten_json_cols: Optional[List[str]] = None,
+      ) -> pd.DataFrame: ...
 
----
+      def fetch_as_dataframe(
+          self,
+          query: str,
+          params: Optional[Dict[str, Any]] = None,
+          schema_mapping: Optional[Dict[str, Any]] = None,
+          flatten_json_cols: Optional[List[str]] = None,
+          index_col: Optional[Union[str, List[str]]] = None,
+          mlflow_tracker: Optional[MLOpsTracker] = None,
+          dataset_name: str = "raw_postgresql_data",
+      ) -> pd.DataFrame: ...
 
-## 5. Hướng dẫn AI Mở rộng cho Pipeline Mới (Integration Blueprint)
+      @abstractmethod
+      def extract(self, *args, **kwargs) -> pd.DataFrame: ...
+  ```
+- **Lưu ý:** `_get_connection()` lấy SQLAlchemy connection qua `src.postgres.core.connection.get_connection()`. Chuyển kiểu tự động dựa trên giá trị hợp lệ đầu tiên mỗi cột; lineage URI được tạo từ hash của query. Các lỗi trong lúc đọc/chuyển đổi được ánh xạ sang exception của project.
 
-Khi được yêu cầu tạo một pipeline ingestion mới (ví dụ: `recipes_ingest`), AI **bắt buộc** thực hiện theo 4 bước chuẩn sau để duy trì tính đồng nhất của toàn hệ thống:
+### `dvc_handler.py` (`src/data_io/dvc_handler.py`)
 
-1. **Tạo File Cấu hình Chuẩn Khóa:**
-   * Tạo `config/datasets/<domain>.yaml` và `config/pipelines/ml_<domain>/data_ingestion.yaml` sử dụng đúng cấu trúc các block: `database`, `schema`, `data_split`, `feature_store`.
-2. **Kế thừa `BasePostgresExtractor`:**
-   * Tạo `src/pipelines/ml_pipelines/<domain>_pred/data_ingest.py`.
-   * Khởi tạo class `<Domain>DataIngestion(BasePostgresExtractor)`.
-   * Tái sử dụng trực tiếp `self.fetch_as_dataframe()`, `self.dvc.add_data()`, và `self.tracker` thay vì viết lại logic kết nối PostgreSQL hoặc gọi DVC CLI thủ công.
-   * Đảm bảo xuất đủ 4 file (`current_data.csv`, `train.csv`, `val.csv`, `test.csv`) vào `feature_store.export_dir` để tương thích với luồng `data_val.py` và `eval_drift.py`.
-3. **Áp dụng Decorators Giám sát & Xử lý Lỗi:**
-   * Gắn `@monitor_performance(time_limit=30)` cho hàm trích xuất DB và `@monitor_performance(time_limit=15)` cho hàm xuất file.
-   * Bọc hàm `run()` trong khối `try ... except Exception as e:` và gọi `self.tracker.log_error_and_tag(str(e))` trước khi `raise` ngoại lệ.
-4. **Đăng ký vào `src/scripts/setup_dvc_stages.sh`:**
-   * Thêm block `dvc stage add --force -n <domain>_ingest ...` trỏ đúng vào các file dependency lõi (`base_extractor.py`, `dvc_handler.py`, `logger.py`, `mlflow_tracker.py`).
-   * Khai báo `-o Artifacts/data/ml_<domain>/raw` và `-M Artifacts/reports/ml_<domain>/ingestion/ingestion_report.json` (lưu ý cấu hình `cache: false` cho file metric JSON trong `dvc.yaml`).
+- **Vai trò:** Bao lớp thao tác DVC như đồng bộ, đọc dataset/model/metrics và thêm retry/fallback theo decorator.
+- **Import chuẩn:**
+  ```python
+  from src.data_io.dvc_handler import DVCHandler
+  ```
+- **Public Interface (Stub):**
+  ```python
+  class DVCHandler:
+      def __init__(self, repo: Optional[str] = None, rev: Optional[str] = None): ...
+      def sync_data(self) -> None: ...
+      def is_data_updated(self) -> bool: ...
+      def get_dataset(
+          self,
+          data_path: str,
+          format_type: str = "csv",
+          fallback_path: Optional[str] = None,
+      ) -> pd.DataFrame: ...
+      def add_data(self, file_path: str) -> None: ...
+  ```
+- **Lưu ý:** `add_data()` hiện chỉ ghi cảnh báo và không chạy `dvc add`; code ingestion cũng không gọi hàm này. DVC track output của stage thông qua `outs` trong `dvc.yaml`. `get_dataset()` hỗ trợ CSV/Parquet; các hàm khác trong module phục vụ đọc model, metrics và ảnh, không thuộc luồng ingestion trực tiếp.
+
+### `logger.py` (`src/nutrition_core/logging/logger.py`)
+
+- **Vai trò:** Cung cấp logger dùng chung cùng decorator đo thời gian và xử lý lỗi DVC.
+- **Import chuẩn:**
+  ```python
+  from src.nutrition_core.logging.logger import logger, monitor_performance
+  ```
+- **Public Interface (Stub):**
+  ```python
+  logger: logging.Logger
+
+  def monitor_performance(time_limit=5.0): ...
+  def dvc_error_handler(
+      max_retries: int = 3,
+      retry_delay: int = 2,
+      fallback_func=None,
+  ): ...
+  ```
+- **Lưu ý:** Pipeline ingestion dùng `logger` và `monitor_performance`; `dvc_error_handler` được dùng trong `DVCHandler`. Log được ghi ra console và các file `logs/oper_logs`, `logs/warm_logs`, `logs/error_logs`.
+
+### `mlflow_tracker.py` (`src/nutrition_core/logging/mlflow_tracker.py`)
+
+- **Vai trò:** Cấu hình và ghi nhận run, params/metrics, dataset lineage, artifacts và system logs lên MLflow.
+- **Import chuẩn:**
+  ```python
+  from src.nutrition_core.logging.mlflow_tracker import MLOpsTracker
+  ```
+- **Public Interface (Stub):**
+  ```python
+  class MLOpsTracker:
+      def __init__(
+          self,
+          experiment_name: str,
+          tracking_uri: Optional[str] = None,
+      ): ...
+      def start_run(self, run_name: Optional[str] = None): ...
+      def log_params_and_metrics(
+          self,
+          params: Optional[Dict[str, Any]] = None,
+          metrics: Optional[Dict[str, float]] = None,
+          step: Optional[int] = None,
+      ): ...
+      def log_dataset_lineage(
+          self, df: pd.DataFrame, dataset_name: str, source_uri: str
+      ): ...
+      def log_artifact_file(
+          self, local_path: str, artifact_path: Optional[str] = None
+      ): ...
+      def end_run(self, status: str = "FINISHED"): ...
+  ```
+- **Lưu ý:** Tracking URI và thông tin xác thực có thể lấy từ biến môi trường; không ghi credentials vào tài liệu. `start_run()` trả về context manager MLflow. Trong pipeline, `with tracker.start_run(...)` không gọi trực tiếp `MLOpsTracker.end_run()`, nên không nên giả định system logs được upload qua phương thức đó trong luồng hiện tại.
+
+## Hợp đồng dữ liệu và liên kết downstream
+
+- Trong DataFrame trích xuất, `User_ID` là index; `to_csv(index=True)` ghi index thành cột CSV có tên `User_ID`, để downstream `read_csv()` nạp lại thành cột.
+- Split gồm `train.csv`, `val.csv`, `test.csv`; `current_data.csv` là toàn bộ DataFrame sau bước lọc cột (hiện không có cột nào bị loại do cấu hình).
+- `data_val.yaml` đặt `input_dir` là `Artifacts/data/ml_calories/raw`, dùng `MlCaloriesTrainingSchema` cho các split có nhãn và `MlCaloriesInputSchema` cho `current_data.csv`.
+- Schema kiểm tra các trường `User_ID`, `Gender`, `Age`, `Height`, `Weight`, `Duration`, `Heart_Rate`, `Body_Temp`; schema training bổ sung `Calories`. Quy tắc kiểu và miền giá trị được định nghĩa tại `config/pipelines/ml_calories/calories_schema.py`.
+- Ngưỡng lỗi riêng của validation là `error_threshold: 0.05`; các ngưỡng dùng chung nằm trong `config/pipelines/global.yaml`. Đây là hành vi của bước validation, không phải bộ lọc được ingestion áp dụng.
+
+## Các điểm cần cải thiện / xác minh
+
+1. **Cấu hình bỏ cột chưa nối đúng:** ingestion đọc `config.schema.columns_to_drop`, nhưng `data_ingestion.yaml` không khai báo key này; `calories.yaml` lại đặt mô tả dưới root `calories` và cũng không có `columns_to_drop`. Xác định một nguồn cấu hình duy nhất và kiểm thử danh sách cột sau ingestion.
+2. **Các tham số cấu hình chưa có hiệu lực:** `random_state` được khai báo nhưng code hard-code `42`; `target_column` cũng chưa được dùng. Hoặc sử dụng các key này, hoặc bỏ khỏi YAML để tránh tạo kỳ vọng sai.
+3. **Cờ DVC gây hiểu nhầm:** `dvc_tracked` được ghi vào params/report nhưng không điều khiển tracking; `add_data()` là no-op có chủ ý. Quyết định rõ DVC stage là cách track duy nhất và bỏ cờ không cần thiết, hoặc triển khai hành vi standalone riêng.
+4. **Cấu hình dataset chưa được tiêu thụ đầy đủ:** `calories.yaml` hiện được đọc nhưng phần lớn metadata cột và `source_path` không tác động đến query/chuyển đổi. Làm rõ đây là metadata cho migration/EDA hay ingestion, tránh coi nó là schema runtime.
+5. **Đồng bộ báo cáo:** đường dẫn báo cáo được hard-code trong `__main__`, dù DVC cũng khai báo đúng metric path; chuyển đường dẫn vào config hoặc giữ một nguồn duy nhất. Gọi `run()` ngoài entrypoint không tạo report nếu không truyền tham số.
+6. **Logging/MLflow cleanup:** module ingestion đặt `MLFLOW_DISABLE_SYSTEM_METRICS_LOGGING=true`, trong khi tracker bật `MLFLOW_ENABLE_SYSTEM_METRICS_LOGGING=true`. Kiểm tra hành vi cấu hình thực tế và chuẩn hóa một cờ; nếu cần upload system logs, gọi cơ chế upload/end-run rõ ràng thay vì giả định context manager dùng `MLOpsTracker.end_run()`.
+7. **Tính tái lập và truy vấn an toàn:** dùng cấu hình split thay vì hằng số và validate/quote tên bảng, schema trước khi ghép SQL. Hiện tên lấy từ YAML nội bộ nhưng vẫn là identifier được nội suy trực tiếp.
+8. **Theo dõi dependency DVC:** `base_extractor.py` import `src.postgres.core.connection` và cấu hình DB, nhưng các dependency này không xuất hiện trong `calories_ingest.deps`. Xác minh chúng có được theo dõi gián tiếp hay cần khai báo trực tiếp để thay đổi kết nối làm stage được chạy lại.

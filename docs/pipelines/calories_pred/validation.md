@@ -1,280 +1,280 @@
-# Tài liệu cấu hình kiểm định dữ liệu — Calories Prediction
+# Calories Prediction — Validation & Drift
 
-Tóm tắt các YAML cấu hình cho bước kiểm định dữ liệu và theo dõi drift của pipeline `ml_calories`.
+Tài liệu mô tả cấu hình và mã nguồn thực tế của stage `calories_validate`, theo khung YAML/Python trong `docs/prompt_md.md`. Mục tiêu là theo dõi hợp đồng dữ liệu, cách stage tạo đầu ra, và các điểm cần rà soát trước khi mở rộng pipeline.
+
+## Tổng quan pipeline
+
+```text
+Artifacts/data/ml_calories/raw/
+  ├── train.csv ─┐
+  ├── val.csv   ─┼─> Pandera: MlCaloriesTrainingSchema
+  ├── test.csv  ─┘
+  └── current_data.csv ─> Pandera: MlCaloriesInputSchema (bỏ cột target)
+
+Validated train + reference train
+  -> Evidently drift report
+  -> nếu không có drift: Artifacts/data/ml_calories/validated/{train,val,test}.csv
+```
+
+- **Entrypoint:** `python src/pipelines/ml_pipelines/calories_pred/data_val.py`.
+- **DVC stage:** `calories_validate` trong `dvc.yaml`; khai báo raw split/current data và reference `Artifacts/data/ml_calories/training/train.csv` là dependencies; thư mục `Artifacts/data/ml_calories/validated` là output. Metric là `Artifacts/reports/ml_calories/validation/validation_report.json` với `cache: false`.
+- **Thứ tự chạy:** nạp ba YAML; dynamic import hai schema; validate train/test/val; validate `current_data.csv` theo inference schema; đọc reference; chạy Evidently so sánh reference với validated train; nếu drift vượt ngưỡng thì fail; nếu không thì ghi ba split validated.
+- **Báo cáo:** `validation_report.json` ghi trạng thái các split và inference, tối đa 100 lỗi mỗi mục. Evidently ghi report HTML/JSON, snapshot đầy đủ và CSV metrics trong thư mục `engine_config.report_dir`.
+- **Quarantine:** không thuộc luồng entrypoint hiện tại. Hàm `run_validation_pipeline()` riêng có hỗ trợ quarantine/ngưỡng lỗi, nhưng `__main__` không gọi hàm này.
+
+## Hợp đồng dữ liệu
+
+`MlCaloriesInputSchema` kế thừa `BaseSchema`, đặt `coerce=True`, `strict=True`. Schema inference yêu cầu đúng các cột đầu vào; schema training kế thừa inference và bổ sung `Calories`.
+
+| Cột | Kiểu | Ràng buộc |
+| --- | --- | --- |
+| `User_ID` | `int` | `>= 1` |
+| `Gender` | `str` | `male`, `female` hoặc `other`; độ dài 1–10 |
+| `Age` | `int` | 0–200 |
+| `Height` | `float` | 40–255 |
+| `Weight` | `float` | 2–300 |
+| `Duration` | `float` | 0–300 |
+| `Heart_Rate` | `float` | 40–220 |
+| `Body_Temp` | `float` | 35–42.5 |
+| `Calories` | `float` | Chỉ schema training; 1–5000 |
+
+Validation split hiện không drop các dòng lỗi: lỗi ở bất kỳ split nào làm validation thất bại và ngăn drift evaluation. Với inference, `Calories` được xác định là cột chỉ có ở training schema rồi loại trước khi áp dụng inference schema.
+
+## YAML
 
 ### `data_val.yaml` (`config/pipelines/ml_calories/data_val.yaml`)
 
-- **Vai trò:** Cấu hình schema Pandera, các thư mục dữ liệu của pipeline Calories và ngưỡng lỗi riêng cho bước kiểm định.
-- **Cách gọi trong code:** `DataValidationConfig(pipeline_config_path="config/pipelines/ml_calories/data_val.yaml")` trong `src/pipelines/ml_pipelines/calories_pred/data_val.py`; lớp này nạp YAML và dùng `get_schema(mode="train" | "inference")` để tải schema theo chế độ chạy.
+- **Vai trò:** Chọn schema train/inference, thư mục dữ liệu vào/ra và các đường dẫn validation.
+- **Cách gọi trong code:** `DataValidationConfig._load_yaml()` đọc file; `_extract_configs()` dùng `schema_classes` và các key `pipeline_paths.input_dir`, `output_dir`, `quarantine_dir`.
 - **Cây cấu trúc (Schema rút gọn):**
   ```yaml
   schema_classes:
-    train_schema: "config.pipelines.ml_calories.calories_schema.MlCaloriesTrainingSchema"
-    inference_schema: "config.pipelines.ml_calories.calories_schema.MlCaloriesInputSchema"
+    train_schema: config.pipelines.ml_calories.calories_schema.MlCaloriesTrainingSchema
+    inference_schema: config.pipelines.ml_calories.calories_schema.MlCaloriesInputSchema
+
   pipeline_paths:
-    pandera_schema_path: "config/pipelines/ml_calories/calories_schema.py"
-    evidently_ai_profile_path: "config/pipelines/ml_calories/evidently_profile.yaml"
-    input_dir: "Artifacts/data/ml_calories/raw"
-    output_dir: "Artifacts/data/ml_calories/validated"
-    quarantine_dir: "Artifacts/data/ml_calories/quarantine"
-    evidently_report_dir: "Artifacts/reports/ml_calories/evidently"
+    pandera_schema_path: config/pipelines/ml_calories/calories_schema.py
+    evidently_ai_profile_path: config/pipelines/ml_calories/evidently_profile.yaml
+    input_dir: Artifacts/data/ml_calories/raw
+    output_dir: Artifacts/data/ml_calories/validated
+    quarantine_dir: Artifacts/data/ml_calories/quarantine
+    evidently_report_dir: Artifacts/reports/ml_calories/evidently
+
   validation_params:
     error_threshold: 0.05
   ```
-- **Lưu ý:** Các đường dẫn schema là chuỗi định danh lớp dùng để nạp động. Trong mã `DataValidationConfig._extract_configs`, phần trích xuất thư mục được thể hiện là đọc `pipeline_paths.dvc_tracked_dirs.*`, trong khi YAML này đặt `input_dir`, `output_dir`, `quarantine_dir` trực tiếp dưới `pipeline_paths`; cần đồng bộ cấu trúc này để cấu hình đường dẫn được áp dụng đúng.
+- **Lưu ý:** `input_dir` và `output_dir` được entrypoint sử dụng; `quarantine_dir` chỉ được dùng bởi helper `run_validation_pipeline()`, hiện không được gọi. `pandera_schema_path`, `evidently_ai_profile_path`, `evidently_report_dir` và `validation_params.error_threshold` không được entrypoint sử dụng. Schema được nạp từ `schema_classes`; Evidently config được nạp qua tham số mặc định của `DataValidationConfig`.
 
 ### `evidently_profile.yaml` (`config/pipelines/ml_calories/evidently_profile.yaml`)
 
-- **Vai trò:** Cấu hình Evidently cho báo cáo và phát hiện drift dữ liệu của pipeline Calories.
-- **Cách gọi trong code:** `CaloriesDriftEvaluator(evidently_config_path="config/pipelines/ml_calories/evidently_profile.yaml")` trong `src/pipelines/orchestrators.py`; lớp đánh giá drift được triển khai tại `src/pipelines/ml_pipelines/calories_pred/eval_drift.py`.
+- **Vai trò:** Cấu hình nguồn reference, thư mục artifact, mapping cột và kiểm định drift.
+- **Cách gọi trong code:** Được `DataValidationConfig` nạp cùng hai YAML còn lại; `CaloriesDriftEvaluator` dùng `engine_config`, `column_mapping`, `data_drift`.
 - **Cây cấu trúc (Schema rút gọn):**
   ```yaml
   engine_config:
-    project_name: "Calories_Prediction_Drift_Monitoring"
-    reference_data: "Artifacts/data/ml_calories/trainning/train.csv"
-    current_data: "Artifacts/data/ml_calories/validated/train.csv"
-    report_dir: "Artifacts/reports/ml_calories/evidently"
+    project_name: Calories_Prediction_Drift_Monitoring
+    reference_data: D:/NutritionAI_V1/Artifacts/data/ml_calories/training/train.csv
+    current_data: D:/NutritionAI_V1/Artifacts/data/ml_calories/validated/train.csv
+    report_dir: D:/NutritionAI_V1/Artifacts/reports/ml_calories/evidently
     evidently_workspace_url: null
+
   column_mapping:
-    target: "Calories"
-    id_column: "User_ID"
-    prediction: "predicted_calories"
-    task: "regression"
-    numerical_features: ["Age", "Weight", "Height", "Duration", "Heart_Rate", "Body_Temp"]
-    categorical_features: ["Gender"]
-  current_data:
-    source: "postgresql"
-    db_schema: "raw"
-    table_name: "calories"
+    target: Calories
+    id_column: User_ID
+    prediction: predicted_calories
+    task: regression
+    numerical_features: [Age, Weight, Height, Duration, Heart_Rate, Body_Temp]
+    categorical_features: [Gender]
+
   data_drift:
     dataset_drift_share: 0.5
-    num_stattest: "wasserstein"
+    num_stattest: wasserstein
     num_stattest_threshold: 0.1
-    cat_stattest: "jensenshannon"
+    cat_stattest: jensenshannon
     cat_stattest_threshold: 0.1
-    per_column_options: <object>
+    per_column_options:
+      age: {stattest: ks, threshold: 0.05}
+      gender: {stattest: psi, threshold: 0.1}
   ```
-- **Lưu ý:** `per_column_options` cho phép cấu hình riêng phép kiểm định và ngưỡng, hiện có `age` (`ks`, `0.05`) và `gender` (`psi`, `0.1`). Đường dẫn tham chiếu hiện ghi `trainning`; xác nhận tên thư mục này khớp với dữ liệu thực tế.
+- **Lưu ý:** `reference_data` được đọc trong entrypoint; `current_data` không được dùng — current set là `validated_datasets["train"]`. Các đường dẫn đang gắn với `D:/NutritionAI_V1`, cần chuyển sang đường dẫn tương đối để tái lập trên môi trường khác. Tên cột trong `per_column_options` viết thường (`age`, `gender`), trong khi dữ liệu và mapping dùng `Age`, `Gender`; cần đồng bộ để override theo cột áp dụng đúng. `prediction` được cấu hình nhưng dữ liệu hiện tại/reference không có `predicted_calories`, nên engine tắt đánh giá model dựa trên prediction.
 
 ### `global.yaml` (`config/pipelines/global.yaml`)
 
-- **Vai trò:** Cấu hình dùng chung cho các pipeline, gồm đường dẫn API lõi, MLflow và các ngưỡng MLOps.
-- **Cách gọi trong code:** `DataValidationConfig(global_config_path="config/pipelines/global.yaml")` trong `src/pipelines/ml_pipelines/calories_pred/data_val.py`; bước trích xuất cấu hình đọc `mlops_thresholds.data_failure_rate.info_threshold` và `warning_threshold`.
+- **Vai trò:** Cấu hình dùng chung, bao gồm MLflow và các ngưỡng MLOps.
+- **Cách gọi trong code:** `DataValidationConfig` đọc file; `_extract_configs()` lấy `mlops_thresholds.data_failure_rate.info_threshold` và `warning_threshold`.
 - **Cây cấu trúc (Schema rút gọn):**
   ```yaml
-  core_api_references: <object>  # Đường dẫn chuỗi tới schema, checks, exceptions, decorators và tracker
   mlflow_config:
-    tracking_uri: "sqlite:///mlflow.db"
+    tracking_uri: https://dagshub.com/KingCarl2000/NutritionAI_V1.mlflow
     autologging: <object>
     artifacts: <object>
     requirements_mapping: <object>
+
   mlops_thresholds:
     data_failure_rate:
       info_threshold: 0.01
       warning_threshold: 0.05
     data_drift: <object>
     validation_sla: <object>
-    service_availability: <object>
-    api_error_rate: <object>
-    service_latency: <object>
-    resource_saturation: <object>
-    data_quality_and_model: <object>
   ```
-- **Lưu ý:** Ngưỡng tỷ lệ lỗi dữ liệu được dùng chung là 1% (info) và 5% (warning); `data_val.yaml` khai báo thêm `validation_params.error_threshold: 0.05` để cấu hình riêng cho pipeline.
+- **Lưu ý:** Hai ngưỡng `info_threshold`/`warning_threshold` được nạp thành thuộc tính nhưng không được dùng trong entrypoint hiện tại. `mlflow_config.tracking_uri` cũng không được truyền vào `MLOpsTracker`; tracker tự lấy URI từ biến môi trường hoặc giá trị mặc định trong module.
 
-## Module Python liên quan
+## Python modules
 
-### `logger.py` (`src/nutrition_core/logging/logger.py`)
+### `data_val.py` (`src/pipelines/ml_pipelines/calories_pred/data_val.py`)
 
-- **Vai trò:** Khởi tạo logger dùng chung, ghi log theo mức độ và cung cấp decorator đo hiệu năng, xử lý lỗi DVC và xử lý lỗi kiểm định Pandera.
-- **Import chuẩn:** `from src.nutrition_core.logging.logger import logger, PROJECT_ROOT, OPER_LOG_FILE_PATH, WARM_LOG_FILE_PATH, ERROR_LOG_FILE_PATH, monitor_performance, dvc_error_handler, validation_error_handler`
-- **Public Interface (Stub):**
-  ```python
-  import logging
-  from collections.abc import Callable
-  from typing import Any
-
-  PROJECT_ROOT: Path
-  OPER_LOG_FILE_PATH: str
-  WARM_LOG_FILE_PATH: str
-  ERROR_LOG_FILE_PATH: str
-  logger: logging.Logger
-
-  def monitor_performance(time_limit: float = 5.0) -> Callable[..., Any]:
-      """Decorator ghi thời gian chạy; cảnh báo nếu vượt ngưỡng."""
-      ...
-
-  def dvc_error_handler(
-      max_retries: int = 3,
-      retry_delay: int = 2,
-      fallback_func: Callable[..., Any] | None = None,
-  ) -> Callable[..., Any]:
-      """Decorator ánh xạ lỗi DVC, thử lại lỗi remote và có thể chạy fallback."""
-      ...
-
-  def validation_error_handler() -> Callable[..., Any]:
-      """Decorator ghi log lỗi Pandera/validation rồi ném lại ngoại lệ."""
-      ...
-  ```
-- **Lưu ý:** Khi import module, nó tạo thư mục log theo ngày dưới `logs/oper_logs`, `logs/warm_logs`, `logs/error_logs` và gắn các file/console handlers cho logger. Decorator DVC tham chiếu các ngoại lệ trong `src.nutrition_core.exception.exception`; decorator validation bắt các lỗi Pandera và `DataValidationError`, sau đó vẫn raise lỗi để luồng gọi xử lý.
-
-### `mlflow_tracker.py` (`src/nutrition_core/logging/mlflow_tracker.py`)
-
-- **Vai trò:** Bao bọc các thao tác MLflow cho run, metrics, lineage, model, artifacts, system logs và báo cáo lỗi validation.
-- **Import chuẩn:** `from src.nutrition_core.logging.mlflow_tracker import MLOpsTracker`
-- **Public Interface (Stub):**
-  ```python
-  from typing import Any
-  import pandas as pd
-
-  class MLOpsTracker:
-      def __init__(self, experiment_name: str, tracking_uri: str = "sqlite:///mlflow.db") -> None: ...
-
-      def start_run(self, run_name: str | None = None) -> Any:
-          """Bắt đầu MLflow run và trả về đối tượng run/context manager."""
-          ...
-
-      def upload_system_logs(self) -> None: ...
-
-      def log_params_and_metrics(
-          self,
-          params: dict[str, Any] | None = None,
-          metrics: dict[str, float] | None = None,
-          step: int | None = None,
-      ) -> None: ...
-
-      def log_error_and_tag(self, error_msg: str, tags: dict[str, str] | None = None) -> None: ...
-
-      def log_dataset_lineage(self, df: pd.DataFrame, dataset_name: str, source_uri: str) -> None: ...
-
-      def log_model(self, model: Any, artifact_path: str = "model", framework: str = "sklearn") -> None: ...
-
-      def log_validation_errors(self, schema_name: str, errors: list[dict[str, Any]]) -> None: ...
-
-      def end_run(self, status: str = "FINISHED") -> None: ...
-
-      def log_artifact_file(self, local_path: str, artifact_path: str | None = None) -> None: ...
-  ```
-- **Lưu ý:** Gọi các phương thức ghi MLflow trong ngữ cảnh run đang hoạt động. Khởi tạo tracker thiết lập tracking URI/experiment và cố gắng bật system metrics; `end_run()` tải các file log lên MLflow trước khi kết thúc run. `log_validation_errors()` ghi JSON cục bộ dưới `Artifacts/reports/ml_calories/validation` rồi upload; đóng gói model đọc dependencies từ thư mục `requirements/`. `enable_llm_tracing` hiện nằm trong khối chuỗi nhiều dòng/comment nên không phải API khả dụng.
-
-### `exception.py` (`src/nutrition_core/exception/exception.py`)
-
-- **Vai trò:** Định nghĩa các ngoại lệ dùng chung cho pipeline dữ liệu, ML và cơ sở dữ liệu; kèm thông tin file và dòng lỗi từ traceback.
+- **Vai trò:** Nạp config/schema, validate dữ liệu train/inference, điều phối drift evaluation và ghi đầu ra validated.
 - **Import chuẩn:**
   ```python
-  from src.nutrition_core.exception.exception import (
-      NutritionBaseException,
-      DataPipelineException,
-      DataTransformationError,
-      DataCleansingError,
-      MLPipelineException,
-      ModelTrainingError,
-      ModelEvaluationError,
-      DatabaseException,
-      DatabaseConnectionError,
-      QueryExecutionError,
-      BulkLoadError,
-      CDCStreamError,
-      DataNotFoundError,
-      RemoteStorageError,
-      VersionNotFoundError,
+  from src.pipelines.ml_pipelines.calories_pred.data_val import (
+      DataValidationConfig,
+      load_class_from_registry,
+      validate_with_pandas_backend,
+      validate_dataset_splits,
+      validate_inference_dataset,
+      get_dataset_drift_status,
   )
   ```
 - **Public Interface (Stub):**
   ```python
-  import sys
-  from types import ModuleType
+  def load_class_from_registry(api_path: str) -> Any: ...
 
-  class NutritionBaseException(Exception):
+  class DataValidationConfig:
       def __init__(
           self,
-          error_message: str,
-          error_details: ModuleType = sys,
-      ) -> None: ...
+          global_config_path: str = "config/pipelines/global.yaml",
+          pipeline_config_path: str = "config/pipelines/ml_calories/data_val.yaml",
+          evidently_config_path: str = "config/pipelines/ml_calories/evidently_profile.yaml",
+      ): ...
 
-      @staticmethod
-      def _get_detailed_error_info(error_details: ModuleType): ...
+      def get_schema(self, mode: str = "train") -> Type[Any]: ...
 
-      def __str__(self) -> str: ...
+  def validate_with_pandas_backend(
+      df: pd.DataFrame,
+      schema_class: Type[Any],
+      lazy: bool = True,
+      tracker: Optional[MLOpsTracker] = None,
+  ) -> Tuple[pd.DataFrame, List[dict]]: ...
 
-  class DataPipelineException(NutritionBaseException): ...
-  class DataTransformationError(DataPipelineException): ...
-  class DataCleansingError(DataPipelineException): ...
+  def validate_dataset_splits(
+      input_dir: Path,
+      schema_class: Type[Any],
+      tracker: MLOpsTracker,
+      report_path: Path,
+  ) -> Dict[str, pd.DataFrame]: ...
 
-  class MLPipelineException(NutritionBaseException): ...
-  class ModelTrainingError(MLPipelineException): ...
-  class ModelEvaluationError(MLPipelineException): ...
+  def validate_inference_dataset(
+      input_dir: Path,
+      training_schema_class: Type[Any],
+      inference_schema_class: Type[Any],
+      tracker: MLOpsTracker,
+      report_path: Path,
+  ) -> Dict[str, Any]: ...
 
-  class DatabaseException(NutritionBaseException): ...
-  class DatabaseConnectionError(DatabaseException): ...
-  class QueryExecutionError(DatabaseException): ...
-  class BulkLoadError(DatabaseException): ...
-  class CDCStreamError(DatabaseException): ...
-
-  class DataNotFoundError(DataPipelineException): ...
-  class RemoteStorageError(DataPipelineException): ...
-  class VersionNotFoundError(DataPipelineException): ...
+  def get_dataset_drift_status(
+      report_dict: Dict[str, Any],
+      drift_threshold: float,
+  ) -> Tuple[bool, Optional[float]]: ...
   ```
-- **Lưu ý:** `NutritionBaseException` lưu thông điệp lỗi trong `error_message` và cố gắng lấy tên file cùng số dòng từ `error_details.exc_info()`. Nếu không có traceback phù hợp, thông tin vị trí lỗi được đặt thành `"Unknown"`. Module cũng import `logger` từ `src.nutrition_core.logging`.
+- **Lưu ý:** Entry point dùng `validate_dataset_splits()` và `validate_inference_dataset()`; không gọi `run_validation_pipeline()`. Các split lỗi được ghi vào report rồi pipeline raise `DataValidationError`; chỉ khi split và inference đều hợp lệ mới chạy drift. Khi drift được xác nhận, pipeline fail trước khi ghi thư mục validated.
 
-### `val_exception.py` (`src/nutrition_core/exception/val_exception.py`)
+### `calories_schema.py` (`config/pipelines/ml_calories/calories_schema.py`)
 
-- **Vai trò:** Chuẩn hóa lỗi kiểm định Pandera thành `DataValidationError` và trích xuất chi tiết lỗi từ eager hoặc lazy validation.
+- **Vai trò:** Khai báo Pandera schema đặc thù cho input inference và dữ liệu có target dùng training.
 - **Import chuẩn:**
   ```python
-  from src.nutrition_core.exception.val_exception import (
-      DataValidationError,
-      PanderaErrorHandler,
+  from config.pipelines.ml_calories.calories_schema import (
+      MlCaloriesInputSchema,
+      MlCaloriesTrainingSchema,
   )
   ```
 - **Public Interface (Stub):**
   ```python
-  from typing import Any, Dict, List, Union
-  from pandera.errors import SchemaError, SchemaErrors
+  class MlCaloriesInputSchema(BaseSchema):
+      class Config(BaseSchema.Config):
+          coerce = True
+          strict = True
+      # Các trường và miền giá trị được liệt kê trong "Hợp đồng dữ liệu".
 
-  class DataValidationError(Exception):
+  class MlCaloriesTrainingSchema(MlCaloriesInputSchema):
+      Calories: Series[float]  # 1.0 <= Calories <= 5000.0
+  ```
+- **Lưu ý:** Import `src.nutrition_core.pandera.api.check` để đăng ký custom checks trước khi Pandera diễn giải `pa.Field`. Schema strict sẽ báo lỗi nếu thiếu hoặc có cột ngoài hợp đồng.
+
+### `eval_drift.py` (`src/pipelines/ml_pipelines/calories_pred/eval_drift.py`)
+
+- **Vai trò:** Chuẩn hóa mapping/options từ Evidently YAML, gọi engine, xuất artifact và chuyển kết quả drift về entrypoint.
+- **Import chuẩn:**
+  ```python
+  from src.pipelines.ml_pipelines.calories_pred.eval_drift import CaloriesDriftEvaluator
+  ```
+- **Public Interface (Stub):**
+  ```python
+  class CaloriesDriftEvaluator:
       def __init__(
           self,
-          message: str,
-          errors: List[Dict[str, Any]] = None,
-      ) -> None: ...
-      # Thuộc tính: errors
+          config: Dict[str, Any],
+          mlops_tracker: Optional[MLOpsTracker] = None,
+      ): ...
 
-  class PanderaErrorHandler:
-      @staticmethod
-      def parse_lazy_errors(
-          err: SchemaErrors,
-      ) -> List[Dict[str, Any]]: ...
-
-      @staticmethod
-      def parse_eager_error(
-          err: SchemaError,
-      ) -> List[Dict[str, Any]]: ...
-
-      @classmethod
-      def handle_validation_error(
-          cls,
-          err: Union[SchemaError, SchemaErrors],
-          schema_name: str,
-      ) -> DataValidationError: ...
+      def execute_evaluation(
+          self,
+          current_df: pd.DataFrame,
+          reference_df: pd.DataFrame,
+      ) -> Dict[str, Any]: ...
   ```
-- **Lưu ý:** `parse_lazy_errors` đọc các trường lỗi từ `failure_cases` dạng DataFrame; `parse_eager_error` trích xuất chi tiết lỗi đơn lẻ. `handle_validation_error` tạo và trả về `DataValidationError` cùng thông điệp có tên schema và danh sách lỗi đã chuẩn hóa. Module phụ thuộc vào Pandas và Pandera.
+- **Lưu ý:** Tạo `EvidentlyDriftEngine` từ `engine_config`; xuất `drift_report.html`, `drift_report.json`, `drift_snapshot.json`, `drift_metrics.csv` khi có snapshot. Snapshot không có metrics thì CSV bị bỏ qua kèm warning. `per_column_options` được chuyển thành mapping stattest và threshold; tên cột cần khớp chữ hoa/thường với DataFrame.
+
+### `evidently_engine.py` (`src/nutrition_core/pandera/evidently_engine.py`)
+
+- **Vai trò:** Tạo Evidently report/snapshot/test suite, cấu hình phép drift và tùy chọn đồng bộ workspace.
+- **Import chuẩn:**
+  ```python
+  from src.nutrition_core.pandera.evidently_engine import EvidentlyDriftEngine
+  ```
+- **Public Interface (Stub):**
+  ```python
+  class EvidentlyDriftEngine:
+      def __init__(
+          self,
+          artifact_dir: str,
+          project_name: str,
+          evidently_workspace_url: Optional[str] = None,
+          mlops_tracker: Optional[MLOpsTracker] = None,
+      ): ...
+
+      def validate_schema(
+          self,
+          df: pd.DataFrame,
+          schema_model: pa.DataFrameModel,
+      ) -> Tuple[bool, Optional[pd.DataFrame]]: ...
+
+      def run_drift_detection(
+          self,
+          current_df: pd.DataFrame,
+          reference_df: pd.DataFrame,
+          column_mapping_cfg: Dict[str, Any],
+          drift_options_cfg: Dict[str, Any],
+          **kwargs,
+      ) -> Dict[str, Any]: ...
+
+      def log_metrics_to_mlflow(
+          self,
+          report_json: Dict[str, Any],
+          test_suite_json: Optional[Dict[str, Any]] = None,
+      ) -> None: ...
+  ```
+- **Lưu ý:** `run_drift_detection()` lọc feature columns theo giao giữa current/reference; target/prediction không có trong cả hai thì bị bỏ khỏi đánh giá model. `artifact_dir` được tạo khi khởi tạo. Đồng bộ Workspace chỉ xảy ra khi có `evidently_workspace_url`.
 
 ### `base.py` (`src/nutrition_core/pandera/api/base.py`)
 
-- **Vai trò:** Cung cấp schema Pandera cơ sở và phương thức kiểm định DataFrame qua backend Pandas, đồng thời ghi kết quả và lỗi lên log/MLflow.
+- **Vai trò:** Cung cấp `BaseSchema` và API validation chung cho Pandera DataFrame model.
 - **Import chuẩn:**
   ```python
   from src.nutrition_core.pandera.api.base import BaseSchema
   ```
 - **Public Interface (Stub):**
   ```python
-  from typing import Type, TypeVar
-  import pandas as pd
-  import pandera.pandas as pa
-
-  SchemaModelT = TypeVar("SchemaModelT", bound=pa.DataFrameModel)
-
   class BaseSchema(pa.DataFrameModel):
       class Config:
           coerce = True
@@ -285,17 +285,46 @@ Tóm tắt các YAML cấu hình cho bước kiểm định dữ liệu và theo
 
       @classmethod
       def validate_df(
-          cls: Type[SchemaModelT],
+          cls,
           df: pd.DataFrame,
           lazy: bool = True,
           drop_invalid_rows: bool = False,
-      ) -> pd.DataFrame: ...
+          mlflow_tracker: Optional[MLOpsTracker] = None,
+          return_errors: bool = False,
+      ) -> Any: ...
   ```
-- **Lưu ý:** `validate_df` chuyển schema thành `DataFrameSchema`, gọi `NutritionPandasBackend.run_pipeline` và ghi trạng thái, số lỗi cùng chi tiết validation lên MLflow. Khi phát hiện lỗi mà không bật `drop_invalid_rows`, phương thức ném `DataValidationError`.
+- **Lưu ý:** `validate_df()` gọi `NutritionPandasBackend`, tùy chọn ghi errors/metrics qua tracker và có thể trả `(validated_df, errors)` khi `return_errors=True`. Pipeline validation dùng chế độ này để tổng hợp report thay vì dừng ngay ở lần lỗi đầu.
+
+### `pandas_executor.py` (`src/nutrition_core/pandera/backends/pandas_executor.py`)
+
+- **Vai trò:** Ép kiểu, thực thi Pandera schema trên DataFrame và gom failure cases.
+- **Import chuẩn:**
+  ```python
+  from src.nutrition_core.pandera.backends.pandas_executor import NutritionPandasBackend
+  ```
+- **Public Interface (Stub):**
+  ```python
+  class NutritionPandasBackend:
+      def __init__(
+          self,
+          schema: pa.DataFrameSchema,
+          lazy: bool = True,
+          drop_invalid_rows: bool = False,
+      ): ...
+
+      @classmethod
+      def resolve_backend(cls, data: Any) -> bool: ...
+
+      def run_pipeline(
+          self,
+          df: pd.DataFrame,
+      ) -> Tuple[pd.DataFrame, List[Dict[str, Any]]]: ...
+  ```
+- **Lưu ý:** Dù backend có tùy chọn drop invalid rows, đường chạy hiện tại truyền `drop_invalid_rows=False`. `resolve_backend()` chỉ nhận `pandas.DataFrame`.
 
 ### `check.py` (`src/nutrition_core/pandera/api/check.py`)
 
-- **Vai trò:** Định nghĩa các custom check vectorized và factory tạo quy tắc kiểm định đa cột, theo nhóm, regex và cảnh báo outlier.
+- **Vai trò:** Đăng ký custom field checks số/chuỗi và cung cấp factory checks dùng chung.
 - **Import chuẩn:**
   ```python
   from src.nutrition_core.pandera.api.check import (
@@ -306,10 +335,6 @@ Tóm tắt các YAML cấu hình cho bước kiểm định dữ liệu và theo
   ```
 - **Public Interface (Stub):**
   ```python
-  from typing import Any, List, Optional
-  import pandas as pd
-  import pandera.pandas as pa
-
   def is_in_numeric_range(
       pandas_obj: pd.Series,
       *,
@@ -323,286 +348,110 @@ Tóm tắt các YAML cấu hình cho bước kiểm định dữ liệu và theo
       min_len: int = 1,
       max_len: int = 255,
   ) -> pd.Series: ...
-
-  class GenericCheckFactory:
-      @staticmethod
-      def check_sum_le_total(
-          component_cols: List[str],
-          total_col: str,
-          error_msg: Optional[str] = None,
-      ) -> pa.Check: ...
-
-      @staticmethod
-      def check_range_validity(
-          min_col: str,
-          target_col: str,
-          max_col: str,
-          error_msg: Optional[str] = None,
-      ) -> pa.Check: ...
-
-      @staticmethod
-      def check_group_mean_comparison(
-          groupby_col: str,
-          target_col: str,
-          lower_group: Any,
-          higher_group: Any,
-          error_msg: Optional[str] = None,
-      ) -> pa.Check: ...
-
-      @staticmethod
-      def check_regex_pattern(
-          pattern: str,
-          error_msg: Optional[str] = None,
-      ) -> pa.Check: ...
-
-      @staticmethod
-      def create_outlier_warning(
-          upper_threshold: float,
-          warning_msg: Optional[str] = None,
-      ) -> pa.Check: ...
   ```
-- **Lưu ý:** Hai hàm kiểm tra số và độ dài chuỗi được đăng ký làm Pandera check methods. Các factory trả về `pa.Check` để schema của pipeline có thể cấu hình và tái sử dụng.
+- **Lưu ý:** Hai check này được `calories_schema.py` sử dụng. `GenericCheckFactory` tồn tại cho các ràng buộc tổng quát khác nhưng không được schema Calories hiện tại gọi.
 
-### `pandas_executor.py` (`src/nutrition_core/pandera/backends/pandas_executor.py`)
+### `val_exception.py` (`src/nutrition_core/exception/val_exception.py`)
 
-- **Vai trò:** Thực thi kiểm định `pandas.DataFrame`, bao gồm kiểm tra đầu vào, ép kiểu, gom lỗi và tùy chọn loại bỏ các dòng không hợp lệ.
+- **Vai trò:** Chuẩn hóa các lỗi Pandera thành exception có danh sách lỗi để report/log.
 - **Import chuẩn:**
   ```python
-  from src.nutrition_core.pandera.backends.pandas_executor import (
-      NutritionPandasBackend,
-      validate_with_pandas_backend,
+  from src.nutrition_core.exception.val_exception import (
+      DataValidationError,
+      PanderaErrorHandler,
   )
   ```
 - **Public Interface (Stub):**
   ```python
-  from typing import Any, Dict, List, Tuple
-  import pandas as pd
-  import pandera as pa
-
-  class NutritionPandasBackend:
+  class DataValidationError(Exception):
       def __init__(
           self,
-          schema: pa.DataFrameSchema,
-          lazy: bool = True,
-          drop_invalid_rows: bool = False,
-      ) -> None: ...
+          message: str,
+          errors: List[Dict[str, Any]] = None,
+      ): ...
 
+  class PanderaErrorHandler:
+      @staticmethod
+      def parse_lazy_errors(err: SchemaErrors) -> List[Dict[str, Any]]: ...
+      @staticmethod
+      def parse_eager_error(err: SchemaError) -> List[Dict[str, Any]]: ...
       @classmethod
-      def resolve_backend(cls, data: Any) -> bool: ...
-
-      def run_pipeline(
-          self,
-          df: pd.DataFrame,
-      ) -> Tuple[pd.DataFrame, List[Dict[str, Any]]]: ...
-
-  def validate_with_pandas_backend(
-      schema: pa.DataFrameSchema,
-      df: pd.DataFrame,
-      **kwargs,
-  ) -> pd.DataFrame: ...
+      def handle_validation_error(
+          cls,
+          err: Union[SchemaError, SchemaErrors],
+          schema_name: str,
+      ) -> DataValidationError: ...
   ```
-- **Lưu ý:** Backend làm việc trên bản sao của DataFrame khi tiền xử lý và ép kiểu. `resolve_backend` ném `TypeError` nếu đầu vào không phải `pandas.DataFrame`. Khi `drop_invalid_rows=True`, các dòng bị đánh dấu không hợp lệ sẽ bị loại bỏ; nếu không, lỗi được trả về hoặc ném dưới dạng `DataValidationError` tùy cách gọi và chế độ validation.
+- **Lưu ý:** `parse_lazy_errors()` trích `column`, `check_rule`, `failure_value`, `index` từ Pandera `failure_cases`; pipeline dùng `errors` để ghi chi tiết và quyết định fail stage.
 
 ### `config.py` (`src/nutrition_core/pandera/config.py`)
 
-- **Vai trò:** Cấu hình mức độ kiểm định Pandera toàn cục dựa trên biến môi trường và tùy chọn ghi cấu hình lên MLflow.
+- **Vai trò:** Áp dụng Pandera validation depth theo biến môi trường và ghi cấu hình vào MLflow khi có tracker.
 - **Import chuẩn:**
   ```python
   from src.nutrition_core.pandera.config import setup_pandera_validation
   ```
 - **Public Interface (Stub):**
   ```python
-  from typing import Optional
-  from pandera.config import config_context
-  from src.nutrition_core.logging.mlflow_tracker import MLOpsTracker
-
   def setup_pandera_validation(
       mlflow_tracker: Optional[MLOpsTracker] = None,
   ) -> config_context: ...
   ```
-- **Lưu ý:** Đọc biến môi trường `PANDERA_VALIDATION_DEPTH`. Các giá trị hỗ trợ là `SCHEMA_ONLY`, `DATA_ONLY` và `SCHEMA_AND_DATA`; nếu giá trị thiếu hoặc không hợp lệ, mặc định dùng `SCHEMA_AND_DATA`. Hàm được bọc bởi `monitor_performance(time_limit=2.0)` và trả về `config_context` để áp dụng cấu hình.
+- **Lưu ý:** Đọc `PANDERA_VALIDATION_DEPTH`; hỗ trợ `SCHEMA_ONLY`, `DATA_ONLY`, `SCHEMA_AND_DATA`, mặc định `SCHEMA_AND_DATA`. Entrypoint dùng kết quả làm context manager bao quanh bước Pandera và drift.
 
-### `decorators.py` (`src/nutrition_core/pandera/decorators.py`)
+### `logger.py` (`src/nutrition_core/logging/logger.py`)
 
-- **Vai trò:** Cung cấp decorator kiểm định kiểu dữ liệu hoặc I/O bằng Pandera, chuẩn hóa lỗi thành `DataValidationError` và tùy chọn ghi nhận lỗi validation.
+- **Vai trò:** Cung cấp logger dùng chung và decorator ghi nhận lỗi validation.
 - **Import chuẩn:**
   ```python
-  from src.nutrition_core.pandera.decorators import (
-      nutrition_check_types,
-      nutrition_check_io,
-  )
+  from src.nutrition_core.logging.logger import logger, validation_error_handler
   ```
 - **Public Interface (Stub):**
   ```python
-  from typing import Any, Callable
+  logger: logging.Logger
 
-  def nutrition_check_types(*args: Any, **kwargs: Any) -> Callable: ...
-
-  def nutrition_check_io(
-      head: int = 5,
-      tail: int = 5,
-      **kwargs: Any,
-  ) -> Callable: ...
+  def validation_error_handler(): ...
   ```
-- **Lưu ý:** `nutrition_check_types` bọc `pandera.check_types`; `nutrition_check_io` bọc `pandera.check_io`. Hai decorator ghi log và chuyển `SchemaError`/`SchemaErrors` thành `DataValidationError`. Trong mã hiện tại, các nhánh xử lý lỗi gọi `PanderaErrorHandler.extract_errors`; hãy bảo đảm phương thức này được định nghĩa hoặc cập nhật cách gọi cho khớp với `val_exception.py`.
+- **Lưu ý:** `BaseSchema.validate_df()` được bọc bởi decorator này; decorator ghi log lỗi Pandera/`DataValidationError` rồi ném lại ngoại lệ. Import module tạo log file theo ngày trong `logs/`.
 
-### `evidently_engine.py` (`src/nutrition_core/pandera/evidently_engine.py`)
+### `mlflow_tracker.py` (`src/nutrition_core/logging/mlflow_tracker.py`)
 
-- **Vai trò:** Engine điều phối kiểm định schema bằng Pandera, phát hiện trôi lệch dữ liệu (Data Drift) qua Evidently AI (v0.7+), và đồng bộ kết quả với Evidently Workspace cùng MLflow.
-- **Import chuẩn:** `from src.nutrition_core.pandera.evidently_engine import EvidentlyDriftEngine`
-- **Public Interface (Stub):**
+- **Vai trò:** Tạo tracking run và lưu metrics/params/artifacts trong lúc validation.
+- **Import chuẩn:**
   ```python
-  from typing import Any, Dict, Optional, Tuple
-  import pandas as pd
-  import pandera as pa
   from src.nutrition_core.logging.mlflow_tracker import MLOpsTracker
-
-  class EvidentlyDriftEngine:
-      def __init__(
-          self,
-          artifact_dir: str,
-          project_name: str,
-          evidently_workspace_url: Optional[str] = None,
-          mlops_tracker: Optional[MLOpsTracker] = None,
-      ) -> None: ...
-
-      def validate_schema(
-          self, df: pd.DataFrame, schema_model: pa.DataFrameModel
-      ) -> Tuple[bool, Optional[pd.DataFrame]]:
-          """Kiểm tra lược đồ dữ liệu với Pandera Schema. Trả về (True, validated_df) hoặc (False, None)."""
-          ...
-
-      def run_drift_detection(
-          self,
-          current_df: pd.DataFrame,
-          reference_df: pd.DataFrame,
-          column_mapping_cfg: Dict[str, Any],
-          drift_options_cfg: Dict[str, Any],
-          **kwargs: Any,
-      ) -> Dict[str, Any]:
-          """Chạy đánh giá Drift, Data Quality, Model Performance/LLM Evals và TestSuite. Trả về dict chứa 'report', 'snapshot', 'test_suite'."""
-          ...
-
-      def log_metrics_to_mlflow(
-          self,
-          report_json: Dict[str, Any],
-          test_suite_json: Optional[Dict[str, Any]] = None,
-      ) -> None:
-          """Trích xuất các chỉ số cốt lõi từ Report/TestSuite JSON và ghi nhận lên MLflow qua MLOpsTracker."""
-          ...
-  ```
-- **Lưu ý:**
-  - Tự động tạo thư mục `artifact_dir` nếu chưa tồn tại khi khởi tạo.
-  - Hỗ trợ truyền thêm cấu hình mở rộng vào `run_drift_detection` qua `**kwargs` (như `data_quality_options`, `classification_options`, `regression_options`, `llm_evals_options`, `recsys_options`, `test_suite_options`, `timestamp`).
-  - Cần truyền `evidently_workspace_url` (local path hoặc HTTP URL) để tự động đồng bộ Snapshot/Dashboard và `mlops_tracker` để đẩy metrics lên MLflow.
-
-### `dvc_handler.py` (`src/data_io/dvc_handler.py`)
-
-- **Vai trò:** Cung cấp adapter cho DVC để đồng bộ dữ liệu, tải dataset/mô hình/metrics/tệp ảnh và chuẩn hóa metrics bằng Pydantic.
-- **Import chuẩn:**
-  ```python
-  from src.data_io.dvc_handler import (
-      DVCHandler,
-      DVCMetricsNormalizedSchema,
-      GlobalSummaryMetrics,
-      PerClassMetric,
-      EpochMetrics,
-      ExecutionMetadata,
-  )
   ```
 - **Public Interface (Stub):**
   ```python
-  from typing import Any, Dict, Optional
-  from pydantic import BaseModel
-
-  class PerClassMetric(BaseModel):
-      precision: float
-      recall: float
-      f1_score: float
-      support: int
-
-  class GlobalSummaryMetrics(BaseModel):
-      accuracy: float
-      f1_score: float
-      precision: float
-      recall: float
-      loss: float
-      roc_auc: Optional[float] = None
-
-  class EpochMetrics(BaseModel):
-      best_epoch: int
-      total_epochs: int
-      train_loss_final: float
-      val_loss_final: float
-
-  class ExecutionMetadata(BaseModel):
-      dataset_version: Optional[str] = None
-      execution_time_seconds: float
-      num_samples_eval: int
-      framework: Optional[str] = None
-
-  class DVCMetricsNormalizedSchema(BaseModel):
-      summary: GlobalSummaryMetrics
-      class_metrics: Optional[Dict[str, PerClassMetric]] = None
-      epoch_metrics: Optional[EpochMetrics] = None
-      metadata: Optional[ExecutionMetadata] = None
-
-  class DVCHandler:
+  class MLOpsTracker:
       def __init__(
           self,
-          repo: Optional[str] = None,
-          rev: Optional[str] = None,
-      ) -> None: ...
+          experiment_name: str,
+          tracking_uri: Optional[str] = None,
+      ): ...
 
-      def sync_data(self) -> None: ...
-      def is_data_updated(self) -> bool: ...
-
-      def get_dataset(
+      def start_run(self, run_name: Optional[str] = None): ...
+      def log_params_and_metrics(
           self,
-          data_path: str,
-          format_type: str = "csv",
-      ) -> pd.DataFrame: ...
-
-      def get_latest_model(
+          params: Optional[Dict[str, Any]] = None,
+          metrics: Optional[Dict[str, float]] = None,
+          step: Optional[int] = None,
+      ): ...
+      def log_artifact_file(
           self,
-          model_path: str,
-          framework: str = "sklearn",
-      ) -> Any: ...
-
-      def get_metrics(
-          self,
-          metrics_path: str = "metrics.json",
-      ) -> DVCMetricsNormalizedSchema: ...
-
-      def get_image_base64(self, image_path: str) -> str: ...
-      def add_data(self, file_path: str) -> None: ...
+          local_path: str,
+          artifact_path: Optional[str] = None,
+      ): ...
   ```
-- **Lưu ý:** Các thao tác DVC được bọc bởi `dvc_error_handler` để xử lý thử lại và lỗi. `get_dataset` hỗ trợ CSV và Parquet; nếu tải thất bại, decorator được cấu hình với hàm fallback đọc dữ liệu từ `data/raw/`. `get_latest_model` hỗ trợ `sklearn` và `pytorch`. `add_data` hiện chỉ ghi cảnh báo; lệnh `dvc add` đã bị vô hiệu hóa trong thân hàm.
+- **Lưu ý:** Tracker lấy URI/credentials từ biến môi trường hoặc mặc định trong module; không ghi secret vào config/tài liệu. API hiện có `log_params_and_metrics()` nhưng không có `log_metrics()`.
 
-### `eval_drift.py` (`src/pipelines/ml_pipelines/calories_pred/eval_drift.py`)
+## Các điểm cần cải thiện / xác minh
 
-- **Vai trò:** Điều phối đánh giá drift cho pipeline Calories, chuẩn hóa cấu hình, gọi `EvidentlyDriftEngine` và xuất báo cáo cùng metrics.
-- **Import chuẩn:**
-  ```python
-  from src.pipelines.ml_pipelines.calories_pred.eval_drift import CaloriesDriftEvaluator
-  ```
-- **Public Interface (Stub):**
-  ```python
-  from typing import Any, Dict, Optional
-  import pandas as pd
-  from src.nutrition_core.logging.mlflow_tracker import MLOpsTracker
-
-  class CaloriesDriftEvaluator:
-      def __init__(
-          self,
-          config: Dict[str, Any],
-          mlops_tracker: Optional[MLOpsTracker] = None,
-      ) -> None: ...
-
-      def execute_evaluation(
-          self,
-          current_df: pd.DataFrame,
-          reference_df: pd.DataFrame,
-      ) -> Dict[str, Any]: ...
-  ```
-- **Lưu ý:** `config` là cấu hình đã được nạp (thường từ `evidently_profile.yaml`). Bộ đánh giá chuẩn hóa mapping cột và tùy chọn drift trước khi gọi engine. Khi có snapshot, xuất HTML, JSON, serialization đầy đủ và CSV vào thư mục báo cáo; nếu có test suite thì cũng xuất báo cáo HTML. Tracker MLflow là tùy chọn. Trong cấu hình `per_column_options`, tên phép kiểm định được chuyển tiếp, nhưng ngưỡng riêng từng cột hiện chưa được engine sử dụng.
+1. **Đưa helper vào hoặc gỡ khỏi luồng:** `run_validation_pipeline()` có ngưỡng lỗi/quarantine nhưng entrypoint dùng `validate_dataset_splits()` và `validate_inference_dataset()`, vốn fail khi có lỗi thay vì quarantine. `quarantine_dir`, `validation_params.error_threshold`, `info_threshold`, `warning_threshold` hiện không ảnh hưởng kết quả stage.
+2. **Chuẩn hóa đường dẫn:** `evidently_profile.yaml` chứa absolute paths dưới `D:/NutritionAI_V1`; chuyển sang relative paths dựa trên `DataValidationConfig.base_dir` để DVC chạy được ở checkout khác. Làm rõ `engine_config.current_data` đang thừa hoặc tích hợp vào code.
+3. **Đồng bộ tên cột override:** đổi key `age`/`gender` trong `per_column_options` thành đúng `Age`/`Gender` nếu engine nhận tên cột phân biệt hoa thường.
+4. **Đồng bộ artifact với DVC:** `calories_validate` không khai báo `Artifacts/reports/ml_calories/evidently/drift_report.json` là output, nhưng `calories_transform` khai báo file này là dependency. Khai báo report drift là output của validation stage hoặc sửa dependency/downstream contract.
+5. **Bổ sung DVC dependencies bị thiếu:** stage import `src/nutrition_core/exception/val_exception.py` qua code validation nhưng file này không nằm trong danh sách `calories_validate.deps`; xác minh các thay đổi handler có cần invalidate stage không.
+6. **Sửa API log metrics Evidently:** `EvidentlyDriftEngine.log_metrics_to_mlflow()` dò `tracker.log_metrics`, trong khi `MLOpsTracker` hiện cung cấp `log_params_and_metrics()`. Vì vậy không nên kỳ vọng metrics drift ở engine được ghi qua tracker hiện tại; status/share được entrypoint log riêng qua `log_params_and_metrics()`.
+7. **Định nghĩa rõ ý nghĩa error count:** report hiện đếm số failure cases, không phải số dòng lỗi duy nhất; cùng một bản ghi có thể có nhiều lỗi. Nếu cần áp dụng threshold theo tỷ lệ dòng, hãy tính distinct index và dùng chung logic ở cả split/inference.
+8. **Bỏ cấu hình/API không dùng hoặc nối vào code:** `pipeline_paths.pandera_schema_path`, `evidently_ai_profile_path`, `evidently_report_dir`, cùng `global.yaml` thresholds được nạp/khai báo nhưng không quyết định hành vi entrypoint; giữ chúng chỉ khi có consumer cụ thể.
